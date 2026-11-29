@@ -86,7 +86,9 @@ function parseScanArgs(argv) {
     const takeValue = () => {
       if (eq !== -1) return arg.slice(eq + 1);
       const value = argv[i + 1];
-      if (value === undefined) throw new UsageError(`${name} needs a value`);
+      if (value === undefined || (value.startsWith('-') && value !== '-')) {
+        throw new UsageError(`${name} needs a value`);
+      }
       i += 1;
       return value;
     };

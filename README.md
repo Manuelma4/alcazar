@@ -399,6 +399,9 @@ npm run start:dev       # http://localhost:8080 with live reload of lookout/
 npm run check:unicode   # Trojan Source guard
 ```
 
+The Unicode check scans the current directory or one explicit root. Run it
+separately for each root when checking several directories.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules of each language.
 
 ## Roadmap

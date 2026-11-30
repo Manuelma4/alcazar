@@ -9,6 +9,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 
+if (process.argv.length > 3) {
+  console.error('usage: node scripts/check-unicode.mjs [root]');
+  process.exit(2);
+}
 const root = process.argv[2] ?? process.cwd();
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'build', 'var']);
 const TEXT = new Set(['.mjs', '.js', '.json', '.md', '.html', '.css', '.svg', '.yml', '.yaml', '.sh', '.cob', '.cbl',

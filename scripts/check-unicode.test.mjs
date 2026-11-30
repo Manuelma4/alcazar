@@ -20,7 +20,14 @@ describe('check-unicode', () => {
     dir = await mkdtemp(join(tmpdir(), 'alcazar-unicode-'));
   });
   after(() => rm(dir, { recursive: true, force: true }));
-  const check = () => spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8' });
+  const check = (...args) => spawnSync(process.execPath, [SCRIPT, dir, ...args], { encoding: 'utf8' });
+
+  it('rejects an additional root instead of scanning only the first', () => {
+    const result = check(join(dir, 'another-root'));
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /usage:.*check-unicode\.mjs/);
+  });
 
   it('passes clean text, accents and emoji included', async () => {
     await writeFile(join(dir, 'clean.md'), 'Alcázar — Sevilla, déjà vu, 東京, \u{1F3F0}\n');

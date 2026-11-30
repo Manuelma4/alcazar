@@ -38,6 +38,7 @@ try {
 } catch {
   usage(`cannot read ${file}`);
 }
+if (!info.isFile()) usage('master key must be a regular file');
 if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) usage(`${file} must not be accessible by group or others (chmod 600)`);
 
 // Bytes from start to finish, wiped as soon as they are used.

@@ -22,8 +22,14 @@ json_flags() {
   set +f
 }
 
-cobc_version=$("$1" --version 2>/dev/null | head -n 1 || echo unknown)
-fc_version=$("$2" --version 2>/dev/null | head -n 1 || echo unknown)
+compiler_version() {
+  version=$("$1" --version 2>/dev/null) || version=
+  first_line=$(printf '%s\n' "$version" | head -n 1)
+  printf '%s' "${first_line:-unknown}"
+}
+
+cobc_version=$(compiler_version "$1")
+fc_version=$(compiler_version "$2")
 
 printf '{"generatedAt":%s,' "$(json_string "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
 printf '"cobol":{"compiler":%s,"flags":%s},' "$(json_string "$cobc_version")" "$(json_flags "$3")"

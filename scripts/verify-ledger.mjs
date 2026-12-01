@@ -8,7 +8,7 @@
 //   node scripts/verify-ledger.mjs <job-dir> <job-id> --ledger-key-file FILE
 //        [--anchor ANCHOR.json --anchor-key KEY | --entries N --head HEX]
 //
-// FILE holds K_ledger as 64 lower-case hex digits (mode 0600 or stricter).
+// FILE is a regular file holding K_ledger as 64 lower-case hex digits (mode 0600 or stricter).
 // ANCHOR.json is the anchor Gatehouse signed when it sealed the job (from
 // the evidence directory, or GET /api/jobs/<id>/anchor); KEY is Gatehouse's
 // public key, from /api/health or scripts/audit-keys.mjs — taken from you,
@@ -96,8 +96,9 @@ async function readSignedAnchor({ file, key }, job) {
 /** K_ledger from its file, as bytes from start to finish. */
 async function readLedgerKey(file) {
   const info = await stat(file).catch(() => usage(`cannot read ${file}`));
+  if (!info.isFile()) usage('the ledger key must be a regular file');
   if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) usage(`${file} must not be accessible by group or others (chmod 600)`);
-  const raw = await readFile(file);
+  const raw = await readFile(file).catch(() => usage(`cannot read ${file}`));
   try {
     let end = raw.length;
     while (end > 0 && (raw[end - 1] === 0x0a || raw[end - 1] === 0x0d)) end -= 1;

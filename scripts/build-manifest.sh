@@ -6,7 +6,22 @@
 set -eu
 
 json_string() {
-  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+  printf '%s' "$1" | LC_ALL=C awk '
+    BEGIN {
+      printf "\""
+      for (i = 1; i < 32; i++) escapes[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      escapes["\\"] = "\\\\"
+      escapes["\""] = "\\\""
+    }
+    NR > 1 { printf "\\n" }
+    {
+      for (i = 1; i <= length($0); i++) {
+        ch = substr($0, i, 1)
+        printf "%s", (ch in escapes ? escapes[ch] : ch)
+      }
+    }
+    END { printf "\"" }
+  '
 }
 
 json_flags() {

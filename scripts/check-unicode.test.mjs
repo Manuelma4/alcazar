@@ -47,3 +47,21 @@ describe('check-unicode', () => {
     assert.equal(check().status, 1);
   });
 });
+
+it('reports missing and non-directory roots as incomplete scans', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'alcazar-unicode-root-'));
+  try {
+    await writeFile(join(root, 'file.txt'), 'ordinary text\n');
+    for (const [name, code] of [['missing', 'ENOENT'], ['file.txt', 'ENOTDIR']]) {
+      const badRoot = join(root, name);
+      const result = spawnSync(process.execPath, [SCRIPT, badRoot], { encoding: 'utf8' });
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /check-unicode: cannot scan/);
+      assert.ok(result.stderr.includes(code));
+      assert.doesNotMatch(result.stderr, /Error:|node:internal/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

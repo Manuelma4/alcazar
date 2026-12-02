@@ -22,8 +22,14 @@ const EXEMPT = /^examples\/vulnerable\/trojan_source\.[a-z]+$/;
 const SUSPICIOUS = /^[\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]$/u;
 const isSuspicious = (code) => SUSPICIOUS.test(String.fromCodePoint(code));
 
+function scanError(error) {
+  const name = relative(root, error.path ?? root) || '.';
+  console.error(`check-unicode: cannot scan ${name} (${error.code ?? 'I/O error'})`);
+  process.exit(2);
+}
+
 async function* files(dir) {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(scanError)) {
     if (entry.isSymbolicLink()) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -38,7 +44,7 @@ let problems = 0;
 for await (const path of files(root)) {
   const name = relative(root, path).split(sep).join('/');
   if (EXEMPT.test(name)) continue;
-  const lines = (await readFile(path, 'utf8')).split('\n');
+  const lines = (await readFile(path, 'utf8').catch(scanError)).split('\n');
   lines.forEach((line, index) => {
     let column = 0;
     for (const char of line) {

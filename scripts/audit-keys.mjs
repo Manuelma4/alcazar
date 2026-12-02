@@ -12,7 +12,7 @@
 //   node scripts/verify-ledger.mjs <evidence>/<job> <job> --ledger-key-file DIR/K_LEDGER.key \
 //        --anchor <evidence>/<job>/ANCHOR.json --anchor-key "$(cat DIR/ANCHOR.pub)"
 
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { anchorSigner } from '../gatehouse/src/anchor.mjs';
 import { deriveKeys, keyFromHex, keyLines } from '../gatehouse/src/ledger.mjs';
@@ -54,11 +54,18 @@ keys.token.fill(0);
 
 const ledgerKey = keyLines(keys.ledger);
 keys.ledger.fill(0);
+const ledgerPath = join(out, 'K_LEDGER.key');
+const anchorPath = join(out, 'ANCHOR.pub');
 let failure = null;
 try {
   mkdirSync(out, { recursive: true, mode: 0o700 });
-  writeFileSync(join(out, 'K_LEDGER.key'), ledgerKey, { mode: 0o600, flag: 'wx' });
-  writeFileSync(join(out, 'ANCHOR.pub'), `${signer.publicKey}\n`, { mode: 0o644, flag: 'wx' });
+  for (const path of [ledgerPath, anchorPath]) {
+    if (lstatSync(path, { throwIfNoEntry: false })) {
+      throw new Error(`${path} already exists: audit keys are never overwritten`);
+    }
+  }
+  writeFileSync(ledgerPath, ledgerKey, { mode: 0o600, flag: 'wx' });
+  writeFileSync(anchorPath, `${signer.publicKey}\n`, { mode: 0o644, flag: 'wx' });
 } catch (error) {
   failure = error;
 } finally {

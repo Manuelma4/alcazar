@@ -39,6 +39,30 @@ describe('check-unicode', () => {
     await rm(join(dir, 'src'), { recursive: true });
   });
 
+  it('rejects malformed UTF-8 rather than scanning replacement characters', async () => {
+    const file = join(dir, 'malformed.md');
+    await writeFile(file, Buffer.from([0xc3, 0x28]));
+    try {
+      const result = check();
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /malformed\.md: invalid UTF-8/);
+    } finally {
+      await rm(file);
+    }
+  });
+
+  it('still reports a leading byte order mark', async () => {
+    const file = join(dir, 'bom.md');
+    await writeFile(file, '\uFEFFfirst line');
+    try {
+      const result = check();
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /bom\.md:1:1: U\+FEFF/);
+    } finally {
+      await rm(file);
+    }
+  });
+
   it('exempts only the intentional Watchtower sample', async () => {
     await mkdir(join(dir, 'examples', 'vulnerable'), { recursive: true });
     await writeFile(join(dir, 'examples', 'vulnerable', 'trojan_source.cob'), `* ${String.fromCodePoint(0x202e)}\n`);

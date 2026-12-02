@@ -34,12 +34,23 @@ async function* files(dir) {
   }
 }
 
+// Preserve a leading BOM so it is checked like any other invisible character.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let problems = 0;
+let invalidEncoding = false;
 for await (const path of files(root)) {
   const name = relative(root, path).split(sep).join('/');
   if (EXEMPT.test(name)) continue;
-  const lines = (await readFile(path, 'utf8')).split('\n');
-  lines.forEach((line, index) => {
+  const bytes = await readFile(path);
+  let text;
+  try {
+    text = utf8.decode(bytes);
+  } catch {
+    console.error(`${name}: invalid UTF-8`);
+    invalidEncoding = true;
+    continue;
+  }
+  text.split('\n').forEach((line, index) => {
     let column = 0;
     for (const char of line) {
       column += 1;
@@ -53,6 +64,6 @@ for await (const path of files(root)) {
 }
 if (problems > 0) {
   console.error(`check-unicode: ${problems} suspicious character(s) found`);
-  process.exit(1);
 }
+if (problems > 0 || invalidEncoding) process.exit(1);
 console.log('check-unicode: no bidirectional or invisible characters');

@@ -166,3 +166,22 @@ describe('CLI file handling', () => {
     assert.doesNotMatch(plain.stdout, new RegExp(String.fromCharCode(27)));
   });
 });
+
+
+it('refuses to write a Watchtower report over a scanned source file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'watchtower-report-source-'));
+  try {
+    const source = join(dir, 'sample.cbl');
+    const original = '       IDENTIFICATION DIVISION.\n       PROGRAM-ID. FIXTURE.\n';
+    writeFileSync(source, original);
+
+    const scan = await run(['scan', 'sample.cbl', '--output', './sample.cbl', '--format', 'json',
+      '--fail-on', 'none'], { cwd: dir });
+
+    assert.equal(scan.code, 2, scan.stderr);
+    assert.match(scan.stderr, /report destination is a scanned source/);
+    assert.equal(readFileSync(source, 'utf8'), original);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

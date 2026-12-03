@@ -12,7 +12,7 @@
  * The CLI reads source files and writes only the --output file; it never
  * executes anything and never follows symbolic links.
  */
-import { closeSync, constants, openSync, writeSync } from 'node:fs';
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import {
@@ -134,12 +134,21 @@ function warn(message) {
  * Write the report without following a symbolic link at the destination.
  * @param {string} path
  * @param {string} data
+ * @param {import('../src/node/files.mjs').SourceFile[]} sources
  */
-function writeReport(path, data) {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
+function writeReport(path, data, sources) {
+  const flags = constants.O_WRONLY | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0);
   const bytes = new TextEncoder().encode(data);
   const fd = openSync(path, flags, 0o644);
   try {
+    const target = fstatSync(fd);
+    if (sources.some(({ path: source }) => {
+      const current = lstatSync(source, { throwIfNoEntry: false });
+      return current?.dev === target.dev && current.ino === target.ino;
+    })) {
+      throw new Error('report destination is a scanned source');
+    }
+    ftruncateSync(fd, 0);
     let offset = 0;
     while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
   } finally {
@@ -176,7 +185,7 @@ function runScan(argv) {
   }
   const report = render(results, args);
   try {
-    if (args.output) writeReport(resolve(cwd, args.output), report);
+    if (args.output) writeReport(resolve(cwd, args.output), report, collected.files);
     else process.stdout.write(report);
   } catch (error) {
     warn(`error: cannot write ${args.output}: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`);

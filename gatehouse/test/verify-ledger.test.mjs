@@ -128,3 +128,26 @@ describe('verify-ledger (auditor, K_ledger only)', { skip: SKIP_REASON }, () => 
     assert.match(result.stdout, /CHAIN-BREAK/);
   });
 });
+
+
+it('reports unreadable job artifacts without entering the verifiers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alcazar-audit-files-'));
+  try {
+    const keyFile = join(dir, 'example.key');
+    await writeFile(keyFile, `${'00'.repeat(32)}\n`, { mode: 0o600 });
+    const run = () => spawnSync(process.execPath, [SCRIPT, dir, JOB, '--ledger-key-file', keyFile],
+      { encoding: 'utf8', timeout: 5000 });
+    for (const artifact of ['LEDGER.DAT', 'ACCEPTED.DAT', 'REJECTED.DAT']) {
+      const badPath = join(dir, artifact);
+      await mkdir(badPath);
+      const result = run();
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, new RegExp(`cannot read .*${artifact}`));
+      assert.doesNotMatch(result.stdout, /node-openssl|cobol-fortran/);
+      assert.doesNotMatch(result.stderr, /Error:|node:internal/);
+      await rm(badPath, { recursive: true });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

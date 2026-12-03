@@ -99,3 +99,15 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRisk(band({ EUR: [1, 2] })), RecordError);
   });
 });
+
+
+it('rejects repeated fields in a legacy job summary', () => {
+  const valid = [
+    'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=2', 'ACCEPTED=1', 'REJECTED=1',
+    'TOTAL-EUR=1200', 'LEDGER-ENTRIES=2', `LEDGER-HEAD=${'a'.repeat(64)}`, 'SELFTEST=PASS',
+  ].join('\n');
+  for (const repeated of ['RECORDS=2', 'RECORDS=999', 'TOTAL-EUR=3']) {
+    assert.throws(() => parseSummary(`${valid}\n${repeated}\n`), /duplicate summary field/i);
+  }
+  assert.equal(parseSummary(`${valid}\n`).totalsByCurrency.EUR, '1200');
+});

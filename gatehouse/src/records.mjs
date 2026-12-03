@@ -159,7 +159,9 @@ export function parseSummary(text) {
   for (const line of lines(text)) {
     const match = /^([A-Z][A-Z0-9-]{0,19})=([ -~]{0,64})$/.exec(line);
     if (!match) throw new RecordError('bad summary line');
-    out[match[1]] = match[2];
+    const [, key, value] = match;
+    if (Object.hasOwn(out, key)) throw new RecordError(`duplicate summary field ${key}`);
+    out[key] = value;
   }
   if (out['ALZ-SUMMARY'] !== '1') throw new RecordError('not a TXNGUARD summary');
   const totals = Object.create(null);

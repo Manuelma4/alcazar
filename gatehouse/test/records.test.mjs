@@ -88,6 +88,11 @@ describe('legacy output parsers', () => {
       flagged: 0,
     };
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
+    for (const transactions of [undefined, null, {}, 7]) {
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions })), /bad risk transactions/);
+    }
+    const empty = { ...risk, n: 0, transactions: [], flagged: 0 };
+    assert.deepEqual(parseRisk(JSON.stringify(empty)).transactions, []);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, schema: 'other' })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], signals: ['EVIL'] }] })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], id: '<script>' }] })), RecordError);

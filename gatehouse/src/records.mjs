@@ -233,6 +233,7 @@ export function parseRisk(text) {
     return a.map((v) => num(v, what));
   };
   if (risk?.schema !== 'alcazar.fraudscan/v1') throw new RecordError('unknown risk schema');
+  if (!Array.isArray(risk.transactions)) throw new RecordError('bad risk transactions');
   const b = risk.benford ?? {};
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
@@ -263,7 +264,7 @@ export function parseRisk(text) {
         .map((k) => [k, num(risk.thresholds?.[k], k)])),
       structuring: structuringBands(risk.thresholds?.structuring, num),
     },
-    transactions: (Array.isArray(risk.transactions) ? risk.transactions : []).map((t) => {
+    transactions: risk.transactions.map((t) => {
       if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
       if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
       return {

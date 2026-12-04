@@ -175,7 +175,7 @@ export function parseSummary(text) {
     rejected: count('REJECTED'),
     ledgerEntries: count('LEDGER-ENTRIES'),
     ledgerHead: requirePattern(out['LEDGER-HEAD'] ?? '', /^[0-9a-f]{64}$/, 'ledger head'),
-    selftest: out.SELFTEST,
+    selftest: requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test'),
     totalsByCurrency: totals,
   };
 }

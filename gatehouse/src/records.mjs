@@ -228,21 +228,25 @@ export function parseRisk(text) {
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new RecordError(`bad ${what}`);
     return v;
   };
-  const nums = (a, n, what) => {
+  const count = (v, what) => {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RecordError(`bad ${what}`);
+    return v;
+  };
+  const nums = (a, n, what, check = num) => {
     if (!Array.isArray(a) || (n !== undefined && a.length !== n)) throw new RecordError(`bad ${what}`);
-    return a.map((v) => num(v, what));
+    return a.map((v) => check(v, what));
   };
   if (risk?.schema !== 'alcazar.fraudscan/v1') throw new RecordError('unknown risk schema');
   const b = risk.benford ?? {};
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
-  const counts = nums(h.counts, undefined, 'histogram');
+  const counts = nums(h.counts, undefined, 'histogram', count);
   return {
     schema: risk.schema,
-    n: num(risk.n, 'n'),
+    n: count(risk.n, 'n'),
     benford: {
-      n: num(b.n, 'benford n'),
-      counts: nums(b.counts, 9, 'benford counts'),
+      n: count(b.n, 'benford n'),
+      counts: nums(b.counts, 9, 'benford counts', count),
       observed: nums(b.observed, 9, 'benford observed'),
       expected: nums(b.expected, 9, 'benford expected'),
       chi2: num(b.chi2, 'chi2'),
@@ -274,6 +278,6 @@ export function parseRisk(text) {
         signals: [...t.signals],
       };
     }),
-    flagged: num(risk.flagged, 'flagged'),
+    flagged: count(risk.flagged, 'flagged'),
   };
 }

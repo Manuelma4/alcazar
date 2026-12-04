@@ -88,6 +88,15 @@ describe('legacy output parsers', () => {
       flagged: 0,
     };
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
+    for (const n of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, n })), /bad n/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: n })), /bad flagged/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: { ...risk.benford, n } })), /bad benford n/);
+      const badCounts = { ...risk.benford, counts: [1, n, 0, 0, 0, 0, 0, 0, 0] };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: badCounts })), /bad benford counts/);
+      const badAmounts = { ...risk.amounts, histogram: { ...risk.amounts.histogram, counts: [n] } };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, amounts: badAmounts })), /bad histogram/);
+    }
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, schema: 'other' })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], signals: ['EVIL'] }] })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], id: '<script>' }] })), RecordError);

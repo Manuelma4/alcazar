@@ -63,3 +63,15 @@ describe('rate limiter', () => {
     assert.ok(!limiter.buckets.has('a'));
   });
 });
+
+it('keeps elapsed refill time stable if an injected clock moves backward', () => {
+  let now = 1000;
+  const limiter = new RateLimiter({ capacity: 2, refillPerSecond: 1, now: () => now });
+  assert.equal(limiter.take('client').allowed, true);
+  now = 0;
+  assert.equal(limiter.take('client').allowed, true);
+  now = 1000;
+  assert.deepEqual(limiter.take('client'), { allowed: false, retryAfterS: 1 });
+  now = 2000;
+  assert.equal(limiter.take('client').allowed, true);
+});

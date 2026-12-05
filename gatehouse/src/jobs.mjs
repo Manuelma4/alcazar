@@ -14,6 +14,7 @@ export class JobStore {
     this.now = now;
     /** @type {Map<string, { job: object, state: object, expiresAt: number }>} */
     this.entries = new Map();
+    this.pendingRemovals = new Set();
     this.sweeper = setInterval(() => this.sweep(), 60_000);
     this.sweeper.unref();
   }
@@ -46,7 +47,10 @@ export class JobStore {
     const entry = this.entries.get(id);
     if (!entry) return;
     this.entries.delete(id);
-    rm(entry.state.dir, { recursive: true, force: true }).catch(() => {});
+    const removal = rm(entry.state.dir, { recursive: true, force: true })
+      .catch(() => {})
+      .finally(() => this.pendingRemovals.delete(removal));
+    this.pendingRemovals.add(removal);
   }
 
   sweep() {
@@ -55,7 +59,10 @@ export class JobStore {
 
   async close() {
     clearInterval(this.sweeper);
-    await Promise.all([...this.entries.values()].map((e) => rm(e.state.dir, { recursive: true, force: true })));
+    const listedRemovals = [...this.entries.values()].map((e) => rm(e.state.dir, { recursive: true, force: true }));
+    const outcomes = await Promise.allSettled([...this.pendingRemovals, ...listedRemovals]);
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
     this.entries.clear();
   }
 }

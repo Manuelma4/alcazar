@@ -88,6 +88,8 @@ describe('legacy output parsers', () => {
       flagged: 0,
     };
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
+    assert.equal(parseRisk(JSON.stringify({ ...risk, flagged: 1 })).flagged, 1);
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: 2 })), /flagged count exceeds/);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, schema: 'other' })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], signals: ['EVIL'] }] })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], id: '<script>' }] })), RecordError);

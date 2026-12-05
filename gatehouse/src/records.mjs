@@ -237,9 +237,12 @@ export function parseRisk(text) {
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
   const counts = nums(h.counts, undefined, 'histogram');
+  const n = num(risk.n, 'n');
+  const flagged = num(risk.flagged, 'flagged');
+  if (flagged > n) throw new RecordError('flagged count exceeds transaction count');
   return {
     schema: risk.schema,
-    n: num(risk.n, 'n'),
+    n,
     benford: {
       n: num(b.n, 'benford n'),
       counts: nums(b.counts, 9, 'benford counts'),
@@ -274,6 +277,6 @@ export function parseRisk(text) {
         signals: [...t.signals],
       };
     }),
-    flagged: num(risk.flagged, 'flagged'),
+    flagged,
   };
 }

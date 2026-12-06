@@ -87,6 +87,7 @@ export class Pipeline {
       }
     });
     if (result.timedOut) throw new HttpError(504, 'P-TIMEOUT', `${name} exceeded ${jobTimeoutMs} ms`);
+    if (result.outputLimitExceeded) throw new HttpError(502, 'P-LEGACY', `${name} exceeded ${maxOutputBytes} bytes of output`);
     return result;
   }
 

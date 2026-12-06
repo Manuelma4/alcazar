@@ -4,7 +4,7 @@
 // so path traversal is not mitigated: it is impossible by construction.
 
 import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { open, readdir } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 
 const TYPES = Object.freeze({
@@ -35,8 +35,8 @@ export async function loadStaticFiles(root, mounts) {
     for await (const path of walk(base, new Set(mount.exclude ?? []), 0)) {
       const type = TYPES[extname(path).toLowerCase()];
       if (!type) continue;
-      const body = await readFile(path);
-      if (body.length > MAX_FILE_BYTES) continue;
+      const body = await readStaticBody(path);
+      if (body === null) continue;
       const url = mount.url + relative(base, path).split(sep).join('/');
       const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`;
       files.set(url, { body, type, etag });
@@ -44,6 +44,25 @@ export async function loadStaticFiles(root, mounts) {
   }
   if (files.has('/index.html')) files.set('/', files.get('/index.html'));
   return files;
+}
+
+async function readStaticBody(path) {
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    if (size > MAX_FILE_BYTES) return null;
+    // The extra byte detects growth without ever reading an unbounded file.
+    const body = Buffer.alloc(size + 1);
+    let offset = 0;
+    while (offset < body.length) {
+      const { bytesRead } = await file.read(body, offset, body.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return offset === size ? body.subarray(0, size) : null;
+  } finally {
+    await file.close();
+  }
 }
 
 async function* walk(dir, exclude, depth) {

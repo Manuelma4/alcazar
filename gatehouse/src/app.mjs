@@ -46,7 +46,7 @@ export async function createApp(config, { log = defaultLog } = {}) {
     if (!config.keyFile) throw new Error('ALCAZAR_EVIDENCE_DIR needs ALCAZAR_KEY_FILE: evidence sealed with a key generated per run could never be verified');
     await prepareEvidenceDir(config.evidenceDir, config.workDir);
   }
-  const pipeline = new Pipeline({ config, masterKey });
+  const pipeline = new Pipeline({ config, masterKey, log });
   masterKey.fill(0);
 
   const manifest = await readManifest(join(ROOT, 'build', 'manifest.json'));

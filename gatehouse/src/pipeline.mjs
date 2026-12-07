@@ -58,10 +58,11 @@ function riskMatches(risk, accepted) {
 
 export class Pipeline {
   /**
-   * @param {{ config: ReturnType<import('./config.mjs').loadConfig>, masterKey: Buffer }} options
+   * @param {{ config: ReturnType<import('./config.mjs').loadConfig>, masterKey: Buffer, log?: (level: string, message: string, fields: object) => void }} options
    */
-  constructor({ config, masterKey }) {
+  constructor({ config, masterKey, log = () => {} }) {
     this.config = config;
+    this.log = log;
     // Least privilege: the master key stays here (and is wiped by the
     // caller); each legacy program reads only the sub-keys it needs from
     // stdin — TXNGUARD seals and pseudonymises, LEDGERCK only verifies.
@@ -100,7 +101,11 @@ export class Pipeline {
     try {
       return await this.execute(jobId, dir, transactions, validationMs);
     } catch (error) {
-      await rm(dir, { recursive: true, force: true });
+      try {
+        await rm(dir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        this.log('warn', 'could not remove a failed job directory', { code: cleanupError.code });
+      }
       throw error;
     }
   }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RULES, VERSION } from '../src/index.mjs';
 import { cobolProgram } from './helpers.mjs';
 
@@ -149,6 +149,42 @@ describe('CLI file handling', () => {
     const { code, stdout } = await run(['scan', 'src', '--format', 'sarif', '--output', out, '--fail-on', 'none'], { cwd: dir });
     assert.equal(code, 0);
     assert.equal(stdout, '');
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).version, '2.1.0');
+  });
+
+  it('preserves a previous report if a new write fails partway', async () => {
+    const out = join(dir, 'previous.sarif');
+    const preload = join(dir, 'report-failure.mjs');
+    writeFileSync(out, 'previous report');
+    writeFileSync(preload, `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const write = fs.writeSync;
+      const writeFile = fs.writeFileSync;
+      function fail() {
+        throw Object.assign(new Error('fixture write failure'), { code: 'ENOSPC' });
+      }
+      fs.writeSync = (fd, ...rest) => {
+        if (fd <= 2) return write(fd, ...rest);
+        write(fd, 'partial output');
+        fail();
+      };
+      fs.writeFileSync = (path, _data, options) => {
+        writeFile(path, 'partial output', options);
+        fail();
+      };
+      syncBuiltinESMExports();
+    `);
+    const args = ['scan', 'src', '--format', 'sarif', '--output', out, '--fail-on', 'none'];
+    const entries = readdirSync(dir).sort();
+    const failed = await run(args, { cwd: dir, env: { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` } });
+    assert.equal(failed.code, 2);
+    assert.match(failed.stderr, /ENOSPC/);
+    assert.equal(readFileSync(out, 'utf8'), 'previous report');
+    assert.deepEqual(readdirSync(dir).sort(), entries);
+
+    const retried = await run(args, { cwd: dir });
+    assert.equal(retried.code, 0);
     assert.equal(JSON.parse(readFileSync(out, 'utf8')).version, '2.1.0');
   });
 

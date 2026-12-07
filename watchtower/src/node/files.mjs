@@ -115,7 +115,8 @@ function walk(root, dir, depth, ctx) {
       let size = 0;
       try {
         size = lstatSync(absolute).size;
-      } catch {
+      } catch (error) {
+        ctx.collected.errors.push(`cannot read ${rel}: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? 'error'}`);
         continue;
       }
       addFile(absolute, size, ctx);

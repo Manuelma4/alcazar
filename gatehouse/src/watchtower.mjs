@@ -56,8 +56,9 @@ async function sourceFiles(dir, depth = 0) {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    if (depth === 0 && error.code === 'ENOENT') return [];
+    throw error;
   }
   const out = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {

@@ -18,10 +18,11 @@
  */
 export function compileGlob(pattern) {
   let normalized = pattern.replace(/\\/g, '/');
+  const rootRelative = normalized.startsWith('./');
   while (normalized.startsWith('./')) normalized = normalized.slice(2);
   while (normalized.endsWith('/')) normalized = normalized.slice(0, -1);
   const segments = normalized.split('/').filter((segment) => segment !== '');
-  return { source: pattern, segments, anchored: segments.length > 1 };
+  return { source: pattern, segments, anchored: rootRelative || segments.length > 1 };
 }
 
 /**

@@ -64,7 +64,7 @@ Files and safety:
   A file named explicitly is scanned whatever its extension (its language is sniffed).
 - `node_modules`, `.git`, `build` and `dist` are always excluded. A pattern without `/` matches any
   path segment (`--exclude '*.cpy'`), a pattern with `/` matches the relative path
-  (`--exclude 'examples/**'`).
+  (`--exclude 'examples/**'`). Use `--exclude './FILE.cob'` for a file at the scan root.
 - Symbolic links are never followed (files are opened with `O_NOFOLLOW`), files larger than 2 MB are
   skipped with a warning, and the only file ever written is the `--output` file (not through a link).
   Nothing is executed.

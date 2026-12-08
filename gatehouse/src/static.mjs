@@ -51,8 +51,9 @@ async function* walk(dir, exclude, depth) {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {

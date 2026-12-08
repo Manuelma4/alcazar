@@ -3,7 +3,7 @@
 // repository's own legacy code (which must stay clean) and the example
 // programs once at start-up, for the dashboard.
 
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -19,15 +19,18 @@ const GROUPS = [
  *   Watchtower is not installed next to Gatehouse.
  */
 export async function buildWatchtowerReport(root) {
-  let watchtower;
-  let copybooks = null;
+  const directory = join(root, 'watchtower', 'src');
+  const entry = join(directory, 'index.mjs');
   try {
-    watchtower = await import(pathToFileURL(join(root, 'watchtower', 'src', 'index.mjs')).href);
-    // Same COPY resolution as the CLI, so both report exactly the same.
-    ({ copybookResolver: copybooks } = await import(pathToFileURL(join(root, 'watchtower', 'src', 'node', 'files.mjs')).href));
-  } catch {
-    if (!watchtower) return null;
+    await stat(entry);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
   }
+  const watchtower = await import(pathToFileURL(entry).href);
+  // Use the CLI resolver so reports include the same COPY statements.
+  const { copybookResolver } = await import(pathToFileURL(join(directory, 'node', 'files.mjs')).href);
+  if (typeof copybookResolver !== 'function') throw new TypeError('Watchtower COPY resolver is unavailable');
   const groups = [];
   const examples = [];
   for (const group of GROUPS) {
@@ -36,7 +39,7 @@ export async function buildWatchtowerReport(root) {
       for (const path of await sourceFiles(join(root, dir))) {
         const source = await readFile(path, 'utf8');
         const file = relative(root, path).split(sep).join('/');
-        results.push({ file, ...watchtower.scan(source, { filename: file, resolveCopybook: copybooks?.(path) }) });
+        results.push({ file, ...watchtower.scan(source, { filename: file, resolveCopybook: copybookResolver(path) }) });
         if (group.name !== 'production') {
           const language = results.at(-1).language;
           examples.push({ name: file.split('/').at(-1), group: group.name, language, path: file, source });

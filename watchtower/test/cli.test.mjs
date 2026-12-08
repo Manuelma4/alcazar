@@ -139,6 +139,19 @@ describe('CLI file handling', () => {
     assert.deepEqual(JSON.parse(glob.stdout).results.map((r) => r.file), ['legacy/OLD.cob']);
   });
 
+  it('anchors an explicit ./ exclude to the working directory', async () => {
+    writeFileSync(join(dir, 'OLD.cob'), '       IDENTIFICATION DIVISION.\n');
+    try {
+      const args = ['scan', '.', '--format', 'json', '--fail-on', 'none', '--exclude'];
+      const anchored = await run([...args, './OLD.cob'], { cwd: dir });
+      assert.deepEqual(JSON.parse(anchored.stdout).results.map((r) => r.file), ['legacy/OLD.cob', 'src/MEDIUM.cbl']);
+      const basename = await run([...args, 'OLD.cob'], { cwd: dir });
+      assert.deepEqual(JSON.parse(basename.stdout).results.map((r) => r.file), ['src/MEDIUM.cbl']);
+    } finally {
+      rmSync(join(dir, 'OLD.cob'), { force: true });
+    }
+  });
+
   it('uses the threshold on unsuppressed findings only', async () => {
     assert.equal((await run(['scan', 'src', '--fail-on', 'high'], { cwd: dir })).code, 0);
     assert.equal((await run(['scan', 'src', '--fail-on', 'medium'], { cwd: dir })).code, 1);

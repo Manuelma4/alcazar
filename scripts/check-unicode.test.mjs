@@ -39,6 +39,30 @@ describe('check-unicode', () => {
     await rm(join(dir, 'src'), { recursive: true });
   });
 
+  it('rejects malformed UTF-8 rather than scanning replacement characters', async () => {
+    const file = join(dir, 'malformed.md');
+    await writeFile(file, Buffer.from([0xc3, 0x28]));
+    try {
+      const result = check();
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /malformed\.md: invalid UTF-8/);
+    } finally {
+      await rm(file);
+    }
+  });
+
+  it('still reports a leading byte order mark', async () => {
+    const file = join(dir, 'bom.md');
+    await writeFile(file, '\uFEFFfirst line');
+    try {
+      const result = check();
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /bom\.md:1:1: U\+FEFF/);
+    } finally {
+      await rm(file);
+    }
+  });
+
   it('exempts only the intentional Watchtower sample', async () => {
     await mkdir(join(dir, 'examples', 'vulnerable'), { recursive: true });
     await writeFile(join(dir, 'examples', 'vulnerable', 'trojan_source.cob'), `* ${String.fromCodePoint(0x202e)}\n`);
@@ -46,4 +70,22 @@ describe('check-unicode', () => {
     await writeFile(join(dir, 'examples', 'vulnerable', 'other.cob'), `* ${String.fromCodePoint(0x202e)}\n`);
     assert.equal(check().status, 1);
   });
+});
+
+it('reports missing and non-directory roots as incomplete scans', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'alcazar-unicode-root-'));
+  try {
+    await writeFile(join(root, 'file.txt'), 'ordinary text\n');
+    for (const [name, code] of [['missing', 'ENOENT'], ['file.txt', 'ENOTDIR']]) {
+      const badRoot = join(root, name);
+      const result = spawnSync(process.execPath, [SCRIPT, badRoot], { encoding: 'utf8' });
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /check-unicode: cannot scan/);
+      assert.ok(result.stderr.includes(code));
+      assert.doesNotMatch(result.stderr, /Error:|node:internal/);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

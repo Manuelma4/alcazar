@@ -12,8 +12,10 @@
  * The CLI reads source files and writes only the --output file; it never
  * executes anything and never follows symbolic links.
  */
-import { closeSync, constants, openSync, writeSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  accessSync, chmodSync, constants, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import {
   RULES, SEVERITIES, SOURCE_EXTENSIONS, VERSION, countAtOrAbove, formatText, scan, summarize, toSarif,
@@ -131,19 +133,28 @@ function warn(message) {
 }
 
 /**
- * Write the report without following a symbolic link at the destination.
+ * Replace the report only after the new output is complete.
  * @param {string} path
  * @param {string} data
  */
 function writeReport(path, data) {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
-  const bytes = new TextEncoder().encode(data);
-  const fd = openSync(path, flags, 0o644);
+  let existingMode;
   try {
-    let offset = 0;
-    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    const stats = lstatSync(path);
+    if (!stats.isFile() || stats.nlink !== 1) throw new Error('expected a regular file with one hard link');
+    accessSync(path, constants.W_OK);
+    existingMode = stats.mode & 0o777;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
+  }
+  const stage = mkdtempSync(join(dirname(path), '.watchtower-report-'));
+  try {
+    const temporary = join(stage, 'report');
+    writeFileSync(temporary, data, { mode: existingMode ?? 0o644, flag: 'wx' });
+    if (existingMode !== undefined) chmodSync(temporary, existingMode);
+    renameSync(temporary, path);
   } finally {
-    closeSync(fd);
+    rmSync(stage, { recursive: true, force: true });
   }
 }
 

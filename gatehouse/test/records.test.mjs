@@ -88,10 +88,27 @@ describe('legacy output parsers', () => {
       flagged: 0,
     };
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
+    for (const n of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, n })), /bad n/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: n })), /bad flagged/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: { ...risk.benford, n } })), /bad benford n/);
+      const badCounts = { ...risk.benford, counts: [1, n, 0, 0, 0, 0, 0, 0, 0] };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: badCounts })), /bad benford counts/);
+      const badAmounts = { ...risk.amounts, histogram: { ...risk.amounts.histogram, counts: [n] } };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, amounts: badAmounts })), /bad histogram/);
+    }
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, schema: 'other' })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], signals: ['EVIL'] }] })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], id: '<script>' }] })), RecordError);
     assert.throws(() => parseRisk('{'), RecordError);
+    const hist = risk.amounts.histogram;
+    const withHistogram = (histogram) => JSON.stringify({ ...risk, amounts: { ...risk.amounts, histogram } });
+    assert.throws(() => parseRisk(withHistogram({ ...hist, counts: [2] })), /histogram count does not match/);
+    assert.throws(() => parseRisk(withHistogram({ ...hist, log10Edges: [0.25, 0] })), /histogram edges must increase/);
+    assert.throws(() => parseRisk(withHistogram({ ...hist, log10Edges: [0, 0] })), /histogram edges must increase/);
+    const empty = { ...risk, n: 0, amounts: { ...risk.amounts, histogram: { ...hist, counts: [0] } },
+      benford: { ...risk.benford, n: 0, counts: Array(9).fill(0) }, transactions: [] };
+    assert.deepEqual(parseRisk(JSON.stringify(empty)).amounts.histogram.counts, [0]);
     assert.deepEqual(parseRisk(JSON.stringify(risk)).thresholds.structuring, [{ currency: 'EUR', lowCents: 900000, highCents: 1000000 }]);
     const band = (s) => JSON.stringify({ ...risk, thresholds: { ...risk.thresholds, structuring: s } });
     assert.throws(() => parseRisk(band([{ currency: 'eur', lowCents: 1, highCents: 2 }])), RecordError);

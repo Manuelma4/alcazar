@@ -206,13 +206,18 @@ function requireBasis(value) {
 }
 
 /** The per-currency structuring bands: [lowCents, highCents) for each currency. */
-function structuringBands(bands, num) {
+function structuringBands(bands) {
   if (!Array.isArray(bands) || bands.length > 64) throw new RecordError('bad structuring bands');
+  const currencies = new Set();
   return bands.map((s) => {
     if (typeof s?.currency !== 'string' || !/^[A-Z]{3}$/.test(s.currency)) throw new RecordError('bad structuring currency');
-    const band = { currency: s.currency, lowCents: num(s.lowCents, 'structuring band'), highCents: num(s.highCents, 'structuring band') };
-    if (!(band.lowCents > 0 && band.lowCents < band.highCents)) throw new RecordError('bad structuring band');
-    return band;
+    const { currency, lowCents, highCents } = s;
+    if (!Number.isSafeInteger(lowCents) || !Number.isSafeInteger(highCents) || lowCents <= 0 || lowCents >= highCents) {
+      throw new RecordError('bad structuring band');
+    }
+    if (currencies.has(currency)) throw new RecordError('duplicate structuring currency');
+    currencies.add(currency);
+    return { currency, lowCents, highCents };
   });
 }
 
@@ -261,7 +266,7 @@ export function parseRisk(text) {
     thresholds: {
       ...Object.fromEntries(['z', 'zScaleFloor', 'velocityCount', 'velocityWindowS', 'entropyBits', 'entropyMinLength']
         .map((k) => [k, num(risk.thresholds?.[k], k)])),
-      structuring: structuringBands(risk.thresholds?.structuring, num),
+      structuring: structuringBands(risk.thresholds?.structuring),
     },
     transactions: (Array.isArray(risk.transactions) ? risk.transactions : []).map((t) => {
       if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');

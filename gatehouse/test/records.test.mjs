@@ -97,5 +97,13 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRisk(band([{ currency: 'eur', lowCents: 1, highCents: 2 }])), RecordError);
     assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 2, highCents: 1 }])), RecordError);
     assert.throws(() => parseRisk(band({ EUR: [1, 2] })), RecordError);
+    const eur = { currency: 'EUR', lowCents: 900000, highCents: 1000000 };
+    const sek = { currency: 'SEK', lowCents: 9000000, highCents: 10000000 };
+    assert.deepEqual(parseRisk(band([eur, sek])).thresholds.structuring, [eur, sek]);
+    assert.throws(() => parseRisk(band([eur, { ...eur, highCents: 1100000 }])), /duplicate structuring currency/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 0.5, highCents: 2 }])), /bad structuring band/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 1, highCents: 2.5 }])), /bad structuring band/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 1, highCents: Number.MAX_SAFE_INTEGER + 1 }])),
+      /bad structuring band/);
   });
 });

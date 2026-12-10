@@ -64,6 +64,13 @@ describe('legacy output parsers', () => {
     assert.equal(s.records, 2);
     assert.deepEqual({ ...s.totalsByCurrency }, { EUR: '12500' });
     assert.equal(s.ledgerHead, head);
+    const repeated = `ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nTOTAL-EUR=12500\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\nSELFTEST=PASS\n`;
+    assert.throws(() => parseSummary(repeated + 'TOTAL-EUR=1\n'), /duplicate summary field TOTAL-EUR/);
+    assert.throws(() => parseSummary(repeated + 'SELFTEST=PASS\n'), /duplicate summary field SELFTEST/);
+    assert.equal(s.selftest, 'PASS');
+    const incomplete = `ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\n`;
+    assert.throws(() => parseSummary(incomplete), /bad summary self-test/);
+    assert.throws(() => parseSummary(`${incomplete}SELFTEST=FAIL\n`), /bad summary self-test/);
     assert.throws(() => parseSummary('RECORDS=2\n'), RecordError);
   });
 

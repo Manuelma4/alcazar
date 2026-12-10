@@ -159,6 +159,7 @@ export function parseSummary(text) {
   for (const line of lines(text)) {
     const match = /^([A-Z][A-Z0-9-]{0,19})=([ -~]{0,64})$/.exec(line);
     if (!match) throw new RecordError('bad summary line');
+    if (Object.hasOwn(out, match[1])) throw new RecordError(`duplicate summary field ${match[1]}`);
     out[match[1]] = match[2];
   }
   if (out['ALZ-SUMMARY'] !== '1') throw new RecordError('not a TXNGUARD summary');
@@ -175,7 +176,7 @@ export function parseSummary(text) {
     rejected: count('REJECTED'),
     ledgerEntries: count('LEDGER-ENTRIES'),
     ledgerHead: requirePattern(out['LEDGER-HEAD'] ?? '', /^[0-9a-f]{64}$/, 'ledger head'),
-    selftest: out.SELFTEST,
+    selftest: requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test'),
     totalsByCurrency: totals,
   };
 }

@@ -228,25 +228,67 @@ export function parseRisk(text) {
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new RecordError(`bad ${what}`);
     return v;
   };
-  const nums = (a, n, what) => {
+  const fraction = (v, what) => {
+    const value = num(v, what);
+    if (value < 0 || value > 1) throw new RecordError(`bad ${what}`);
+    return value;
+  };
+  const count = (v, what) => {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RecordError(`bad ${what}`);
+    return v;
+  };
+  const nums = (a, n, what, check = num) => {
     if (!Array.isArray(a) || (n !== undefined && a.length !== n)) throw new RecordError(`bad ${what}`);
-    return a.map((v) => num(v, what));
+    return a.map((v) => check(v, what));
   };
   if (risk?.schema !== 'alcazar.fraudscan/v1') throw new RecordError('unknown risk schema');
+  if (!Array.isArray(risk.transactions)) throw new RecordError('bad risk transactions');
   const b = risk.benford ?? {};
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
-  const counts = nums(h.counts, undefined, 'histogram');
+  const n = count(risk.n, 'n');
+  const counts = nums(h.counts, undefined, 'histogram', count);
+  const edges = nums(h.log10Edges, counts.length + 1, 'edges');
+  if (counts.length === 0 || counts.reduce((total, bin) => total + bin, 0) !== n) {
+    throw new RecordError('histogram count does not match the transaction count');
+  }
+  if (edges.some((edge, index) => index > 0 && edge <= edges[index - 1])) {
+    throw new RecordError('histogram edges must increase');
+  }
+  const transactions = risk.transactions.map((t) => {
+    if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
+    if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
+    if (new Set(t.signals).size !== t.signals.length) throw new RecordError('repeated risk signal');
+    const score = count(t.score, 'risk score');
+    if (score > 100) throw new RecordError('bad risk score');
+    return {
+      id: t.id,
+      score,
+      z: t.z === null ? null : num(t.z, 'z'),
+      entropy: t.entropy === null ? null : num(t.entropy, 'entropy'),
+      signals: [...t.signals],
+    };
+  });
+  if (transactions.length !== n) throw new RecordError('risk transaction count does not match report');
+  const flagged = count(risk.flagged, 'flagged');
+  const flaggedTransactions = transactions.filter((txn) => txn.signals.length > 0);
+  if (flaggedTransactions.length !== flagged) throw new RecordError('flagged count does not match reported signals');
+  const benfordN = count(b.n, 'benford n');
+  const digitCounts = nums(b.counts, 9, 'benford counts', count);
+  if (benfordN !== n) throw new RecordError('Benford sample size does not match the transaction count');
+  if (digitCounts.reduce((total, digit) => total + digit, 0) !== benfordN) {
+    throw new RecordError('Benford digit counts do not match the sample size');
+  }
   return {
     schema: risk.schema,
-    n: num(risk.n, 'n'),
+    n,
     benford: {
-      n: num(b.n, 'benford n'),
-      counts: nums(b.counts, 9, 'benford counts'),
-      observed: nums(b.observed, 9, 'benford observed'),
-      expected: nums(b.expected, 9, 'benford expected'),
+      n: benfordN,
+      counts: digitCounts,
+      observed: nums(b.observed, 9, 'benford observed', fraction),
+      expected: nums(b.expected, 9, 'benford expected', fraction),
       chi2: num(b.chi2, 'chi2'),
-      pValue: num(b.pValue, 'p-value'),
+      pValue: fraction(b.pValue, 'p-value'),
       mad: num(b.mad, 'mad'),
       verdict: b.verdict,
       verdictBasis: requireBasis(b.verdictBasis),
@@ -256,24 +298,14 @@ export function parseRisk(text) {
       madCents: num(risk.amounts.madCents, 'mad'),
       minCents: num(risk.amounts.minCents, 'min'),
       maxCents: num(risk.amounts.maxCents, 'max'),
-      histogram: { log10Edges: nums(h.log10Edges, counts.length + 1, 'edges'), counts },
+      histogram: { log10Edges: edges, counts },
     },
     thresholds: {
       ...Object.fromEntries(['z', 'zScaleFloor', 'velocityCount', 'velocityWindowS', 'entropyBits', 'entropyMinLength']
         .map((k) => [k, num(risk.thresholds?.[k], k)])),
       structuring: structuringBands(risk.thresholds?.structuring, num),
     },
-    transactions: (Array.isArray(risk.transactions) ? risk.transactions : []).map((t) => {
-      if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
-      if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
-      return {
-        id: t.id,
-        score: num(t.score, 'score'),
-        z: t.z === null ? null : num(t.z, 'z'),
-        entropy: t.entropy === null ? null : num(t.entropy, 'entropy'),
-        signals: [...t.signals],
-      };
-    }),
-    flagged: num(risk.flagged, 'flagged'),
+    transactions,
+    flagged,
   };
 }

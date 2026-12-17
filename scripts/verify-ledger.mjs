@@ -8,7 +8,7 @@
 //   node scripts/verify-ledger.mjs <job-dir> <job-id> --ledger-key-file FILE
 //        [--anchor ANCHOR.json --anchor-key KEY | --entries N --head HEX]
 //
-// FILE holds K_ledger as 64 lower-case hex digits (mode 0600 or stricter).
+// FILE is a regular file holding K_ledger as 64 lower-case hex digits (mode 0600 or stricter).
 // ANCHOR.json is the anchor Gatehouse signed when it sealed the job (from
 // the evidence directory, or GET /api/jobs/<id>/anchor); KEY is Gatehouse's
 // public key, from /api/health or scripts/audit-keys.mjs — taken from you,
@@ -18,7 +18,7 @@
 // no anchor was given, so a truncated ledger — or another job's complete
 // files — cannot be ruled out; 4 broken (an empty ledger, or an anchor that
 // is not authentic, included); 8 the two verifiers disagree; 2 usage or
-// key-file error.
+// key-file or job-file error.
 
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -41,12 +41,17 @@ function usage(message) {
 
 function parseArgs(argv) {
   const positional = [];
+  const allowed = new Set(['ledger-key-file', 'anchor', 'anchor-key', 'entries', 'head']);
   const options = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg.startsWith('--')) {
-      if (i + 1 >= argv.length) usage(`${arg} needs a value`);
-      options[arg.slice(2)] = argv[i + 1];
+      const name = arg.slice(2);
+      if (!allowed.has(name)) usage(`unknown option ${arg}`);
+      if (Object.hasOwn(options, name)) usage(`${arg} may only be specified once`);
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith('--')) usage(`${arg} needs a value`);
+      options[name] = value;
       i += 1;
     } else {
       positional.push(arg);
@@ -96,8 +101,9 @@ async function readSignedAnchor({ file, key }, job) {
 /** K_ledger from its file, as bytes from start to finish. */
 async function readLedgerKey(file) {
   const info = await stat(file).catch(() => usage(`cannot read ${file}`));
+  if (!info.isFile()) usage('the ledger key must be a regular file');
   if (process.platform !== 'win32' && (info.mode & 0o077) !== 0) usage(`${file} must not be accessible by group or others (chmod 600)`);
-  const raw = await readFile(file);
+  const raw = await readFile(file).catch(() => usage(`cannot read ${file}`));
   try {
     let end = raw.length;
     while (end > 0 && (raw[end - 1] === 0x0a || raw[end - 1] === 0x0d)) end -= 1;
@@ -110,11 +116,12 @@ async function readLedgerKey(file) {
 }
 
 async function readJobFile(dir, name) {
+  const path = join(dir, name);
   try {
-    return await readFile(join(dir, name), 'latin1');
+    return await readFile(path, 'latin1');
   } catch (error) {
     if (error.code === 'ENOENT') return '';
-    throw error;
+    usage(`cannot read ${path}: ${error.code ?? 'I/O error'}`);
   }
 }
 
@@ -123,8 +130,8 @@ const describe = (v) => (v.valid ? `OK, ${v.entries} entries, head ${v.head}` : 
 const { dir, job, keyFile, anchor: given, signed } = parseArgs(process.argv.slice(2));
 const anchor = signed ? await readSignedAnchor(signed, job) : given;
 if (signed) console.log(`anchor         signed by key ${anchor.keyId} at ${anchor.sealedAt}: ${anchor.entries} entries, head ${anchor.head}`);
-const key = await readLedgerKey(keyFile);
 const files = { ledger: await readJobFile(dir, 'LEDGER.DAT'), accepted: await readJobFile(dir, 'ACCEPTED.DAT'), rejected: await readJobFile(dir, 'REJECTED.DAT') };
+const key = await readLedgerKey(keyFile);
 const node = verifyLedger(files.ledger, key, job, files);
 console.log(`node-openssl   ${describe(node)}`);
 

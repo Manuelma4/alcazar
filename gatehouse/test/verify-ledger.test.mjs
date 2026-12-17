@@ -18,6 +18,29 @@ import { SKIP_REASON } from './helpers.mjs';
 const JOB = 'j-audit';
 const SCRIPT = join(ROOT, 'scripts', 'verify-ledger.mjs');
 
+describe('verify-ledger option validation', () => {
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, 'unused-job', JOB, ...args], { encoding: 'utf8' });
+
+  it('reports an unknown flag before reading any input file', () => {
+    const result = run('--ledger-key-file', 'unused.key', '--anchor-keys', 'unused.pem');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /unknown option --anchor-keys/);
+  });
+
+  it('rejects duplicate anchor arguments instead of choosing the last one', () => {
+    const result = run('--ledger-key-file', 'unused.key', '--anchor', 'first.json',
+      '--anchor-key', 'unused.pem', '--anchor', 'second.json');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--anchor may only be specified once/);
+  });
+
+  it('reports an option where a value is required', () => {
+    const result = run('--ledger-key-file', '--anchor', 'unused.json');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--ledger-key-file needs a value/);
+  });
+});
+
 describe('verify-ledger (auditor, K_ledger only)', { skip: SKIP_REASON }, () => {
   const master = Buffer.alloc(32, 0x3c);
   const keys = deriveKeys(master);
@@ -127,4 +150,27 @@ describe('verify-ledger (auditor, K_ledger only)', { skip: SKIP_REASON }, () => 
     assert.equal(result.status, 4);
     assert.match(result.stdout, /CHAIN-BREAK/);
   });
+});
+
+
+it('reports unreadable job artifacts without entering the verifiers', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alcazar-audit-files-'));
+  try {
+    const keyFile = join(dir, 'example.key');
+    await writeFile(keyFile, `${'00'.repeat(32)}\n`, { mode: 0o600 });
+    const run = () => spawnSync(process.execPath, [SCRIPT, dir, JOB, '--ledger-key-file', keyFile],
+      { encoding: 'utf8', timeout: 5000 });
+    for (const artifact of ['LEDGER.DAT', 'ACCEPTED.DAT', 'REJECTED.DAT']) {
+      const badPath = join(dir, artifact);
+      await mkdir(badPath);
+      const result = run();
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, new RegExp(`cannot read .*${artifact}`));
+      assert.doesNotMatch(result.stdout, /node-openssl|cobol-fortran/);
+      assert.doesNotMatch(result.stderr, /Error:|node:internal/);
+      await rm(badPath, { recursive: true });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

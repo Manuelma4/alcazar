@@ -57,7 +57,11 @@ export function verifyAnchor(doc, publicKey) {
   if (typeof job !== 'string' || !/^[a-z0-9-]{1,32}$/.test(job)) throw new AnchorError('bad job id');
   if (!Number.isInteger(entries) || entries < 0 || entries > 999_999) throw new AnchorError('bad entry count');
   if (typeof head !== 'string' || !/^[0-9a-f]{64}$/.test(head)) throw new AnchorError('bad head');
-  if (typeof sealedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(sealedAt)) throw new AnchorError('bad sealing time');
+  if (typeof sealedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(sealedAt)) {
+    throw new AnchorError('bad sealing time');
+  }
+  const instant = Date.parse(sealedAt);
+  if (!Number.isFinite(instant) || new Date(instant).toISOString() !== sealedAt) throw new AnchorError('bad sealing time');
   if (typeof signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(signature)) throw new AnchorError('bad signature');
   const raw = typeof publicKey === 'string' && /^[A-Za-z0-9_-]{43}$/.test(publicKey) ? Buffer.from(publicKey, 'base64url') : null;
   if (!raw || raw.length !== 32) throw new AnchorError('the public key must be 32 bytes, base64url');

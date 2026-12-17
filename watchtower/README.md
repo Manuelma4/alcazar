@@ -47,15 +47,28 @@ watchtower scan [paths...]          scan files and directories (default: .)
   --output <file>                   write the report to a file instead of stdout
   --fail-on critical|high|medium|low|info|none
                                     exit 1 when an unsuppressed finding is at or above the
-                                    severity (default: high; none never fails)
+                                    severity (default: high; none disables the finding threshold)
   --exclude <glob>                  skip matching paths; repeatable; supports **, * and ?
   --no-color                        no ANSI colours (NO_COLOR is honoured as well)
 watchtower rules                    print the rule table
 watchtower --version | --help
 ```
 
-Exit codes: **0** no unsuppressed finding at or above `--fail-on`, **1** findings at or above it,
-**2** usage or I/O error (unknown option, missing path, unreadable file, output not writable).
+A completed scan writes its report before applying the finding threshold.
+Exit **0** means no unsuppressed finding reached the threshold, or the
+threshold was disabled. Exit **1** means the scan completed and found an
+unsuppressed finding at or above the threshold. Exit **2** means a usage or
+I/O error, including when `--fail-on none` is set. Check warnings for
+inputs skipped by the scanner.
+
+If reading a selected input fails during the scan, standard output may
+contain results from the files that could be read. With `--output`, that
+failure leaves an existing report in place. Consumers should check the
+exit status before treating either result as evidence of the current scan.
+A failure while writing the report can leave incomplete bytes in the
+destination because the writer truncates the file before writing. See the
+[scan and report paths](bin/watchtower.mjs) and the
+[CLI checks](test/cli.test.mjs).
 
 Files and safety:
 
@@ -64,9 +77,14 @@ Files and safety:
   A file named explicitly is scanned whatever its extension (its language is sniffed).
 - `node_modules`, `.git`, `build` and `dist` are always excluded. A pattern without `/` matches any
   path segment (`--exclude '*.cpy'`), a pattern with `/` matches the relative path
-  (`--exclude 'examples/**'`).
+  (`--exclude 'examples/**'`). Exclusions apply before opening explicit file and
+  directory arguments as well as files found during traversal.
+  Use `--exclude './FILE.cob'` for a file at the scan root.
 - Symbolic links are never followed (files are opened with `O_NOFOLLOW`), files larger than 2 MB are
-  skipped with a warning, and the only file ever written is the `--output` file (not through a link).
+  skipped with a warning, and reports go only to regular `--output` files with a single hard link.
+  Watchtower refuses a destination that refers to an opened source or copybook.
+  An unreadable selected source or resolved copybook exits with code 2 before writing a report.
+  Use `--output=--report.txt` or `--output ./--report.txt` for a filename that begins with a hyphen.
   Nothing is executed.
 - COBOL `COPY name.` members are resolved from the directory of the including file (no paths, no
   links, size-limited, recursion-guarded) to type the data items they declare. Findings are never
@@ -111,10 +129,13 @@ critical/high = `error`, medium = `warning`, low/info = `note`.
 
 ### GitHub code scanning — the Watchtower action
 
-`watchtower/action.yml` packages the CLI as a composite GitHub Action: it
-installs Node 24, writes the SARIF report first (so an upload step with
-`if: always()` has it even when the gate fails), then prints the text report
-and fails the job at the chosen severity.
+The [composite action](action.yml) installs Node 24 and runs separate SARIF
+and text scans. The SARIF scan disables the finding threshold. When it
+succeeds, the text scan applies the configured threshold, so an upload
+step with `if: always()` can retain the report after a severity failure.
+If the first scan fails, the action stops before the text scan. Use a fresh
+report destination for each run and check the scan diagnostics before
+uploading after an I/O error. An existing file can belong to an earlier run.
 
 ```yaml
 name: watchtower
@@ -213,17 +234,33 @@ systems, with a vulnerable and a fixed example.
 
 ## Use as a library (Node.js or browser)
 
-```js
-import { scan, RULES, VERSION, toSarif, formatText, summarize, detectLanguage } from '/watchtower/src/index.mjs';
+From the repository root, run this Node example with a relative module import.
 
-const result = scan(code, { filename: 'PAYROLL.cob' });
-// { language: 'cobol', format: 'fixed', findings: [...], suppressed: [...] }
+```bash
+node --input-type=module <<'JS'
+import { scan, formatText, summarize, toSarif } from './watchtower/src/index.mjs';
 
-const results = [{ file: 'PAYROLL.cob', ...result }];
-summarize(results);                    // { files, findings, suppressed, bySeverity, byRule }
-toSarif(results, { srcRoot: '/repo' }); // SARIF 2.1.0 object
-formatText(results, { color: false, failOn: 'high' });
+const source = [
+  '       IDENTIFICATION DIVISION.',
+  '       PROGRAM-ID. SAMPLE.',
+  '       PROCEDURE DIVISION.',
+  '           STOP RUN.',
+].join('\n');
+const filename = 'sample.cob';
+const result = scan(source, { filename });
+const results = [{ file: filename, ...result }];
+
+console.log(summarize(results));
+console.log(formatText(results, { color: false, failOn: 'high' }));
+const sarif = toSarif(results, { srcRoot: process.cwd() });
+console.log(sarif.version);
+JS
 ```
+
+In a browser served by Gatehouse, import the same module via
+`/watchtower/src/index.mjs`, as [Lookout](../lookout/README.md) does.
+The library scans the text supplied as `source`. Its `filename` helps detect
+language and source form. To provide copybook contents, supply a resolver.
 
 `scan(source, options)` options: `filename` (used for language and source-form detection),
 `language` (`'cobol' | 'fortran' | 'unknown'`, skips detection), `format` (`'fixed' | 'free'`), and
@@ -261,7 +298,13 @@ Only `watchtower/bin/` and `watchtower/src/node/` use Node.js APIs.
 - Heuristic analysis: there is no full data-flow or inter-procedural analysis. Money, secret and
   credential detection relies on naming conventions; unusual names are missed, and generic words are
   deliberately excluded to keep false positives low.
-- Sources are read as UTF-8 (ASCII is a subset). EBCDIC files must be converted before scanning.
+- Sources and resolved copybooks are read as UTF-8 (ASCII is a subset). A read or
+  decoding failure in an opened copybook produces exit code 2, and an existing
+  `--output` report is preserved. Premature end-of-file during a source read
+  also produces a read error. Unresolved COPY names remain best effort.
+  Convert EBCDIC and other encodings to UTF-8 before scanning.
+  The scanner ignores one initial byte-order mark; additional or interior BOM
+  characters remain visible to the invisible-character rule, as in direct text scans.
 - COBOL `COPY` members are expanded for DATA DIVISION typing only, never in the PROCEDURE DIVISION,
   and members used with `REPLACING` are skipped. `REPLACE` and conditional compilation (`>>IF`) are
   not evaluated.
@@ -277,6 +320,35 @@ Only `watchtower/bin/` and `watchtower/src/node/` use Node.js APIs.
 ```sh
 npm run test:watchtower
 ```
+
+For a focused check of file decoding and report preservation, run from the
+repository root:
+
+```sh
+node --test watchtower/test/read-source.test.mjs watchtower/test/cli.test.mjs
+```
+
+These checks use temporary synthetic files and the Node.js CLI; they do not
+compile COBOL or Fortran. The input behavior they cover includes:
+
+| File input | Expected behavior |
+| --- | --- |
+| ASCII text without a BOM | No BOM-related `ALZ-GEN-002` finding |
+| One initial UTF-8 BOM | The shared scanner ignores that initial mark |
+| Two or three initial BOMs | Remaining marks are reported by `ALZ-GEN-002` |
+| A BOM inside the text | It is reported as an invisible character |
+| Invalid UTF-8 in a selected source or resolved copybook | Exit 2; an existing output report retains its bytes |
+| Source truncated before the initially recorded size is read | Read error and exit 2; the previous report retains its bytes |
+| Size or modification/change time changes while reading a selected source or resolved copybook | Read error and exit 2; the previous report retains its bytes |
+| Short reads that eventually supply the complete file | Scanning proceeds normally |
+
+The [file-input regression](test/read-source.test.mjs) compares the exact
+findings from direct text, `readSourceFile` and CLI JSON for the BOM cases.
+The [CLI regressions](test/cli.test.mjs) also check decoding failures,
+exclusions and preservation of the output report. Unresolved optional COPY
+members retain the best-effort behavior described above. The metadata comparison
+detects changes observed across the read; it does not lock files or guarantee an
+immutable view against a writer that changes them after the final check.
 
 The suite covers both lexers, PICTURE parsing and the symbol table, every rule (positive and
 negative cases), suppressions, SARIF/JSON/text output, the CLI (exit codes, formats, symlinks,

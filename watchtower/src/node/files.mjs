@@ -15,7 +15,8 @@ const MAX_DEPTH = 64;
 const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 // O_NONBLOCK: a path swapped for a FIFO must not hang the scan on open().
 const NONBLOCK = constants.O_NONBLOCK ?? 0;
-const decoder = new TextDecoder('utf-8');
+// Preserve the initial BOM here; the shared scanner removes exactly one.
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /**
  * @typedef {object} SourceFile
@@ -53,6 +54,7 @@ export function collectFiles(inputs, { cwd, excludes, extensions }) {
   const seen = new Set();
   for (const input of inputs) {
     const absolute = resolve(cwd, input);
+    if (globs.some((glob) => matchGlob(glob, relativePath(cwd, absolute)))) continue;
     let stats;
     try {
       stats = lstatSync(absolute);
@@ -115,7 +117,8 @@ function walk(root, dir, depth, ctx) {
       let size = 0;
       try {
         size = lstatSync(absolute).size;
-      } catch {
+      } catch (error) {
+        ctx.collected.errors.push(`cannot read ${rel}: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? 'error'}`);
         continue;
       }
       addFile(absolute, size, ctx);
@@ -148,24 +151,35 @@ function addFile(absolute, size, ctx) {
   ctx.collected.files.push({ path: absolute, rel });
 }
 
+/** @param {import('node:fs').BigIntStats} stats */
+export function fileIdentity(stats) {
+  return `${stats.dev}:${stats.ino}`;
+}
+
 /**
  * Read a regular file as UTF-8 without following symbolic links.
  * @param {string} path
  * @returns {string}
- * @throws {Error} when the file is a link, not regular, or too large
+ * @param {Set<string>} [inputs] Opened input file identities
+ * @throws {Error} when the file is a link, not regular, too large, or invalid UTF-8
  */
-export function readSourceFile(path) {
+export function readSourceFile(path, inputs) {
   const fd = openSync(path, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
   try {
-    const stats = fstatSync(fd);
+    const stats = fstatSync(fd, { bigint: true });
     if (!stats.isFile()) throw new Error('not a regular file');
+    inputs?.add(fileIdentity(stats));
     if (stats.size > MAX_FILE_BYTES) throw new Error('larger than 2 MB');
-    const buffer = new Uint8Array(stats.size);
+    const buffer = new Uint8Array(Number(stats.size));
     let offset = 0;
     while (offset < buffer.length) {
       const read = readSync(fd, buffer, offset, buffer.length - offset, offset);
-      if (read === 0) break;
+      if (read === 0) throw new Error('source ended before the expected size');
       offset += read;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (after.size !== stats.size || after.mtimeNs !== stats.mtimeNs || after.ctimeNs !== stats.ctimeNs) {
+      throw new Error('source changed while being read');
     }
     return decoder.decode(buffer.subarray(0, offset));
   } finally {
@@ -179,9 +193,11 @@ const COPYBOOK_SUFFIXES = ['', '.cpy', '.cob', '.cbl', '.cobol'];
  * Resolve COPY names against the directory of the including file only
  * (case-insensitive, no path separators, no links, size-limited).
  * @param {string} sourcePath
+ * @param {Set<string>} [inputs] Opened input file identities
+ * @param {(filename: string, error: unknown) => void} [onReadError]
  * @returns {(name: string) => string|null}
  */
-export function copybookResolver(sourcePath) {
+export function copybookResolver(sourcePath, inputs, onReadError) {
   const dir = dirname(sourcePath);
   /** @type {Map<string, string>|null} */
   let listing = null;
@@ -202,8 +218,9 @@ export function copybookResolver(sourcePath) {
       const actual = listing.get(`${clean}${suffix}`.toLowerCase());
       if (!actual || actual === basename(sourcePath)) continue;
       try {
-        return readSourceFile(join(dir, actual));
-      } catch {
+        return readSourceFile(join(dir, actual), inputs);
+      } catch (error) {
+        onReadError?.(actual, error);
         return null;
       }
     }

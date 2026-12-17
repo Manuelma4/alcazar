@@ -359,19 +359,36 @@ describe('A verification that cannot complete', { skip: SKIP_REASON }, () => {
   });
 });
 
-describe('FRAUDSCAN, trusted for its shape only', { skip: SKIP_REASON }, () => {
+describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   const batch = [
     { ...VALID, id: 'PAY-1', from: 'FR7630006000011234567890189' },
-    { ...VALID, id: 'PAY-2', from: 'GB29NWBK60161331926819', amount: '310.40' },
+    { ...VALID, id: 'PAY-2', from: 'GB29NWBK60161331926819', amount: '310.41' },
   ];
-  // Each one well-formed JSON that parseRisk accepts, and each one a lie.
-  const LIES = {
-    'scores more transfers than were accepted': (risk) => { risk.n += 5; },
-    'flags a transfer but reports nothing flagged': (risk) => { risk.transactions[0].signals = ['ZSCORE']; },
-    'scores an id that was never sent': (risk) => { risk.transactions[1].id = 'NOT-IN-BATCH'; },
-    'leaves a transfer out': (risk) => { risk.transactions.pop(); },
-    'reports another amount range': (risk) => { risk.amounts.maxCents += 1; },
-  };
+  const malformed = /FRAUDSCAN produced malformed output/;
+  const mismatch = /FRAUDSCAN output does not match the accepted records/;
+  function reportDifferentDigits(risk) {
+    const expected = Math.log10(2);
+    const chi2 = 2 * (1 / expected - 1);
+    const half = chi2 / 2;
+    Object.assign(risk.benford, {
+      counts: [2, ...Array(8).fill(0)],
+      observed: [1, ...Array(8).fill(0)],
+      chi2,
+      pValue: Math.exp(-half) * (1 + half + half ** 2 / 2 + half ** 3 / 6),
+      mad: (2 * (1 - expected)) / 9,
+    });
+  }
+  const cases = [
+    ['reports a different first-digit distribution', reportDifferentDigits, mismatch],
+    ['reports an unsupported histogram scale', (risk) => { risk.amounts.histogram.log10Edges[1] = 0.125; }, mismatch],
+    ['declares an inconsistent transfer count', (risk) => { risk.n += 5; }, malformed],
+    ['flags a transfer but reports nothing flagged', (risk) => { risk.transactions[0].signals = ['ZSCORE']; }, malformed],
+    ['scores an id that was never sent', (risk) => { risk.transactions[1].id = 'NOT-IN-BATCH'; }, mismatch],
+    ['leaves a transfer out', (risk) => { risk.transactions.pop(); }, malformed],
+    ['reports another amount range', (risk) => { risk.amounts.maxCents += 1; }, mismatch],
+    ['changes the rounded amount median', (risk) => { risk.amounts.medianCents -= 1; }, mismatch],
+    ['changes the rounded median absolute deviation', (risk) => { risk.amounts.madCents -= 1; }, mismatch],
+  ];
   let work;
   let pipeline;
   before(async () => {
@@ -380,7 +397,7 @@ describe('FRAUDSCAN, trusted for its shape only', { skip: SKIP_REASON }, () => {
   });
   after(() => rm(work, { recursive: true, force: true }));
 
-  const runLying = (lie) => {
+  const runLying = (lie, transfers = batch) => {
     const real = pipeline.legacy.bind(pipeline);
     pipeline.legacy = async (name, args, dir, stdin) => {
       const result = await real(name, args, dir, stdin);
@@ -389,17 +406,141 @@ describe('FRAUDSCAN, trusted for its shape only', { skip: SKIP_REASON }, () => {
       lie(risk);
       return { ...result, stdout: JSON.stringify(risk) };
     };
-    return pipeline.run(batch, { validationMs: 0 }).finally(() => { pipeline.legacy = real; });
+    return pipeline.run(transfers, { validationMs: 0 }).finally(() => { pipeline.legacy = real; });
   };
+
+  it('rejects altered IBAN masks even when the account tokens match', async () => {
+    const { job } = await runLying(null);
+    const check = (accepted) => pipeline.matchInput(batch, job.ledger.entries, accepted, [], { entries: batch.length });
+    check(job.accepted);
+    const short = [{ ...batch[0], from: 'FR' }, batch[1]];
+    assert.throws(() => pipeline.matchInput(short, job.ledger.entries, job.accepted, [], { entries: short.length }),
+      (error) => error instanceof HttpError && error.code === 'P-LEGACY');
+    for (const field of ['fromMasked', 'toMasked']) {
+      const accepted = structuredClone(job.accepted);
+      const mask = accepted[0][field];
+      accepted[0][field] = mask.slice(0, 4) + '0' + mask.slice(5);
+      assert.throws(() => check(accepted), (error) => error instanceof HttpError && error.code === 'P-LEGACY');
+    }
+  });
 
   it('is accepted when it tells the truth', async () => {
     const { job } = await runLying(null);
     assert.equal(job.risk.n, 2);
+    assert.deepEqual([job.risk.amounts.medianCents, job.risk.amounts.madCents], [21771, 9271]);
   });
-  for (const [name, lie] of Object.entries(LIES)) {
+  it('matches memo entropy to the first longest token, including ties and empty memos', async () => {
+    const transfers = [{ ...batch[0], memo: 'AAAA ABCD' }, { ...batch[1], memo: '' }];
+    const { job } = await runLying(null, transfers);
+    assert.deepEqual(job.risk.transactions.map((t) => t.entropy), [0, null]);
+    for (const [index, entropy] of [[0, 2], [0, null], [1, 0]]) {
+      await assert.rejects(runLying((risk) => {
+        risk.transactions[index].entropy = entropy;
+      }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+        mismatch.test(error.message));
+    }
+  });
+
+  it('accepts fractional entropy and a qualifying token after a shorter word', async () => {
+    const transfers = [{ ...batch[0], memo: 'ABBAA' }, { ...batch[1], memo: 'note ABCDEFGHIJKLMNOPQRST' }];
+    const { job } = await runLying(null, transfers);
+    assert.deepEqual(job.risk.transactions.map((t) => t.entropy), [0.970951, 4.321928]);
+    assert.deepEqual(job.risk.transactions.map((t) => t.signals.includes('ENTROPY')), [false, true]);
+  });
+
+  it('rejects a report that raises either v1 threshold to suppress an entropy alert', async () => {
+    const transfers = [{ ...batch[0], memo: 'ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP' }];
+    const { job } = await runLying(null, transfers);
+    assert.equal(job.risk.transactions[0].entropy, 4);
+    assert.deepEqual(job.risk.transactions[0].signals, ['ENTROPY']);
+    for (const change of [{ entropyMinLength: 33 }, { entropyBits: 4.5 }]) {
+      await assert.rejects(runLying((risk) => {
+        Object.assign(risk.thresholds, change);
+        Object.assign(risk.transactions[0], { signals: [], score: 0 });
+        risk.flagged = 0;
+      }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+        mismatch.test(error.message));
+    }
+  });
+
+  it('checks the inclusive velocity window by sender even for unordered transfers', async () => {
+    const times = ['001000', '000000', '000300', '000300', '000500', '001301'];
+    const transfers = times.map((time, i) => ({ ...batch[0], id: `V-${i}`, timestamp: `20251020${time}` }));
+    transfers.push({ ...batch[1], timestamp: '20251020000300' });
+    const { job } = await runLying(null, transfers);
+    assert.deepEqual(job.risk.transactions.map((t) => t.signals.includes('VELOCITY')),
+      [true, true, true, true, true, false, false]);
+    for (const index of [5, 6]) {
+      await assert.rejects(runLying((risk) => {
+        risk.transactions[1].signals = [];
+        risk.transactions[1].score = 0;
+        risk.transactions[index].signals = ['VELOCITY'];
+        risk.transactions[index].score = 20;
+      }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+        mismatch.test(error.message));
+    }
+  });
+
+  it('keeps overlapping velocity windows across a UTC day boundary', async () => {
+    const times = ['20251019235500', '20251019235800', '20251020000000', '20251020000200',
+      '20251020000500', '20251020000800', '20251020001801'];
+    const transfers = times.map((timestamp, i) => ({ ...batch[0], id: `D-${i}`, timestamp }));
+    const { job } = await runLying(null, transfers);
+    assert.deepEqual(job.risk.transactions.map((t) => t.signals.includes('VELOCITY')),
+      [true, true, true, true, true, true, false]);
+  });
+
+  it('checks structuring by sender using each transfer’s own currency band', async () => {
+    const transfers = [
+      { ...batch[0], amount: '9000.00' },
+      { ...batch[1], amount: '9999.99' },
+      { ...batch[0], id: 'PAY-3', amount: '99999.99', currency: 'SEK' },
+      { ...batch[0], id: 'PAY-4', amount: '10000.00' },
+    ];
+    const { job } = await runLying(null, transfers);
+    assert.deepEqual(job.risk.transactions.map((t) => t.signals.includes('STRUCTURING')), [true, false, true, false]);
+    // Move the signal to the other sender without changing the report totals.
+    await assert.rejects(runLying((risk) => {
+      for (const [i, score] of [[0, 0], [1, 30]]) {
+        risk.transactions[i].signals = score ? ['STRUCTURING'] : [];
+        risk.transactions[i].score = score;
+      }
+    }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+      mismatch.test(error.message));
+  });
+
+  it('reconciles all populated histogram bins with the input amounts', async () => {
+    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '220.00' }];
+    const { job } = await runLying(null, transfers);
+    assert.equal(job.risk.n, 3);
+    await assert.rejects(runLying((risk) => {
+      const counts = risk.amounts.histogram.counts;
+      const first = counts.findIndex((bin) => bin > 0);
+      assert.equal(counts[first], 1);
+      assert.equal(counts[first + 1], 2);
+      counts[first]++;
+      counts[first + 1]--;
+    }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+      mismatch.test(error.message));
+  });
+
+  it('accepts the native histogram at exact edges and both saturation bounds', async () => {
+    const amounts = [['0.01', 'EUR'], ['10.00', 'EUR'], ['100.00', 'EUR'], ['4000000.00', 'SEK']];
+    const transfers = amounts.map(([amount, currency], index) => ({
+      ...batch[0], id: `EDGE-${index}`, amount, currency,
+    }));
+    const { job } = await runLying(null, transfers);
+    const { log10Edges, counts } = job.risk.amounts.histogram;
+    assert.equal(job.risk.n, amounts.length);
+    assert.deepEqual(log10Edges, Array.from({ length: 27 }, (_, index) => index / 4));
+    assert.deepEqual(counts.map((count, index) => count ? index : -1).filter((index) => index >= 0),
+      [0, 4, 8, 25]);
+  });
+
+  for (const [name, lie, message] of cases) {
     it(`is refused when it ${name}`, async () => {
       await assert.rejects(runLying(lie), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
-        /FRAUDSCAN output does not match the accepted records/.test(error.message));
+        message.test(error.message));
     });
   }
 });

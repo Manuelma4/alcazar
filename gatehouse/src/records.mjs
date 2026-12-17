@@ -86,13 +86,24 @@ function requirePattern(value, pattern, what) {
   return value;
 }
 
+/** ALZDATE rejects impossible calendar dates and 24:00 even when Date.parse rolls them forward. */
+function acceptedTimestamp(value) {
+  requirePattern(value, /^\d{14}$/, 'timestamp');
+  const iso = value.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6.000Z');
+  const instant = new Date(iso);
+  if (value.slice(0, 4) < '1601' || !Number.isFinite(instant.getTime()) || instant.toISOString() !== iso) {
+    throw new RecordError('bad accepted timestamp');
+  }
+  return value;
+}
+
 /** ACCEPTED.DAT: 206-byte records. */
 export function parseAccepted(text) {
   return strictRecords(text, ACCEPTED_LENGTH, 'accepted').map((line) => {
     const pan = field(line, 147, 19).trimEnd();
     return {
       id: requirePattern(field(line, 0, 12).trimEnd(), /^[A-Z0-9-]{1,12}$/, 'id'),
-      timestamp: requirePattern(field(line, 12, 14), /^\d{14}$/, 'timestamp'),
+      timestamp: acceptedTimestamp(field(line, 12, 14)),
       fromToken: requirePattern(field(line, 26, 16), /^[0-9a-f]{16}$/, 'token'),
       toToken: requirePattern(field(line, 42, 16), /^[0-9a-f]{16}$/, 'token'),
       fromMasked: field(line, 58, 34).trimEnd(),
@@ -159,7 +170,10 @@ export function parseSummary(text) {
   for (const line of lines(text)) {
     const match = /^([A-Z][A-Z0-9-]{0,19})=([ -~]{0,64})$/.exec(line);
     if (!match) throw new RecordError('bad summary line');
-    out[match[1]] = match[2];
+    if (Object.hasOwn(out, match[1])) throw new RecordError(`duplicate summary field ${match[1]}`);
+    const [, key, value] = match;
+    if (Object.hasOwn(out, key)) throw new RecordError(`duplicate summary field ${key}`);
+    out[key] = value;
   }
   if (out['ALZ-SUMMARY'] !== '1') throw new RecordError('not a TXNGUARD summary');
   const totals = Object.create(null);
@@ -175,7 +189,7 @@ export function parseSummary(text) {
     rejected: count('REJECTED'),
     ledgerEntries: count('LEDGER-ENTRIES'),
     ledgerHead: requirePattern(out['LEDGER-HEAD'] ?? '', /^[0-9a-f]{64}$/, 'ledger head'),
-    selftest: out.SELFTEST,
+    selftest: requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test'),
     totalsByCurrency: totals,
   };
 }
@@ -200,19 +214,32 @@ export function parseLedgerck(stdout) {
 const SIGNALS = new Set(['ZSCORE', 'STRUCTURING', 'VELOCITY', 'ENTROPY']);
 const VERDICTS = new Set(['close', 'acceptable', 'marginal', 'nonconforming', 'insufficient']);
 
-function requireBasis(value) {
+function requireBasis(value, verdict, sampleSize) {
   if (value !== 'chi2' && value !== 'mad' && value !== 'none') throw new RecordError('bad Benford verdict basis');
+  // FRAUDSCAN uses chi-square from 50 records and MAD from 1,000 records.
+  const expected = sampleSize < 50 ? 'none' : sampleSize < 1000 ? 'chi2' : 'mad';
+  if (value !== expected || (verdict === 'insufficient') !== (value === 'none') ||
+      (verdict === 'close' && value !== 'mad')) {
+    throw new RecordError('Benford verdict or basis disagrees with sample size');
+  }
   return value;
 }
 
 /** The per-currency structuring bands: [lowCents, highCents) for each currency. */
-function structuringBands(bands, num) {
+function structuringBands(bands) {
   if (!Array.isArray(bands) || bands.length > 64) throw new RecordError('bad structuring bands');
+  const currencies = new Set();
   return bands.map((s) => {
     if (typeof s?.currency !== 'string' || !/^[A-Z]{3}$/.test(s.currency)) throw new RecordError('bad structuring currency');
-    const band = { currency: s.currency, lowCents: num(s.lowCents, 'structuring band'), highCents: num(s.highCents, 'structuring band') };
-    if (!(band.lowCents > 0 && band.lowCents < band.highCents)) throw new RecordError('bad structuring band');
-    return band;
+    const { currency, lowCents, highCents } = s;
+    if (!Number.isSafeInteger(lowCents) || !Number.isSafeInteger(highCents) || lowCents <= 0 || lowCents >= highCents) {
+      throw new RecordError('bad structuring band');
+    }
+    if (currencies.has(currency)) throw new RecordError('duplicate structuring currency');
+    // Match FRAUDSCAN's integer division in structuring_low.
+    if (lowCents !== Math.trunc(highCents / 10) * 9) throw new RecordError('bad structuring band');
+    currencies.add(currency);
+    return { currency, lowCents, highCents };
   });
 }
 
@@ -228,52 +255,188 @@ export function parseRisk(text) {
     if (typeof v !== 'number' || !Number.isFinite(v)) throw new RecordError(`bad ${what}`);
     return v;
   };
-  const nums = (a, n, what) => {
+  const fraction = (v, what) => {
+    const value = num(v, what);
+    if (value < 0 || value > 1) throw new RecordError(`bad ${what}`);
+    return value;
+  };
+  const count = (v, what) => {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RecordError(`bad ${what}`);
+    return v;
+  };
+  const nums = (a, n, what, check = num) => {
     if (!Array.isArray(a) || (n !== undefined && a.length !== n)) throw new RecordError(`bad ${what}`);
-    return a.map((v) => num(v, what));
+    return a.map((v) => check(v, what));
   };
   if (risk?.schema !== 'alcazar.fraudscan/v1') throw new RecordError('unknown risk schema');
+  if (!Array.isArray(risk.transactions)) throw new RecordError('bad risk transactions');
   const b = risk.benford ?? {};
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
-  const counts = nums(h.counts, undefined, 'histogram');
+  const n = count(risk.n, 'n');
+  const counts = nums(h.counts, undefined, 'histogram', count);
+  const edges = nums(h.log10Edges, counts.length + 1, 'edges');
+  const { amounts } = risk;
+  const [minCents, medianCents, maxCents, madCents] =
+    nums([amounts.minCents, amounts.medianCents, amounts.maxCents, amounts.madCents], 4, 'amount summary', count);
+  if (minCents > medianCents || medianCents > maxCents ||
+      madCents > maxCents - minCents || (n === 0 && maxCents !== 0)) {
+    throw new RecordError('bad amount summary');
+  }
+  if (counts.length === 0 || counts.reduce((total, bin) => total + bin, 0) !== n) {
+    throw new RecordError('histogram count does not match the transaction count');
+  }
+  if (edges.some((edge, index) => index > 0 && edge <= edges[index - 1])) {
+    throw new RecordError('histogram edges must increase');
+  }
+  if (n > 0) {
+    const first = counts.findIndex((bin) => bin > 0);
+    const last = counts.findLastIndex((bin) => bin > 0);
+    const minLog = Math.log10(minCents / 100);
+    const maxLog = Math.log10(maxCents / 100);
+    // FRAUDSCAN clamps outliers to the end bins. Allow rounding at a bin edge.
+    const withinBin = (value, bin) =>
+      (bin === 0 || value >= edges[bin] - 1e-12) &&
+      (bin === counts.length - 1 || value <= edges[bin + 1] + 1e-12);
+    if (!withinBin(minLog, first) || !withinBin(maxLog, last)) {
+      throw new RecordError('histogram bins disagree with the amount range');
+    }
+  }
+  const positive = (key, check, limit = Infinity) => {
+    const value = check(risk.thresholds?.[key], key);
+    if (value <= 0 || value > limit) throw new RecordError(`bad ${key}`);
+    return value;
+  };
+  const zThreshold = positive('z', num);
+  // A token cannot exceed the 40-byte memo, even if every byte is distinct.
+  const entropyBits = positive('entropyBits', num, Math.log2(40) + 0.0000005);
+  const transactions = risk.transactions.map((t) => {
+    if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
+    if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
+    if (new Set(t.signals).size !== t.signals.length) throw new RecordError('repeated risk signal');
+    const score = count(t.score, 'risk score');
+    if (score > 100) throw new RecordError('bad risk score');
+    const entropy = t.entropy === null ? null : num(t.entropy, 'entropy');
+    // FRAUDSCAN measures the longest token in a 40-byte memo, rounded to six decimal places.
+    if (entropy !== null && (entropy < 0 || entropy > Math.log2(40) + 0.0000005)) {
+      throw new RecordError('bad memo entropy');
+    }
+    if (t.signals.includes('ENTROPY') && (entropy === null || entropy < entropyBits)) {
+      throw new RecordError('ENTROPY signal disagrees with memo entropy');
+    }
+    const z = t.z === null ? null : num(t.z, 'z');
+    const hasZScoreSignal = t.signals.includes('ZSCORE');
+    // FRAUDSCAN uses the unrounded z-score. A reported value at the threshold can go either way.
+    if ((hasZScoreSignal && (z === null || Math.abs(z) < zThreshold)) ||
+        (!hasZScoreSignal && z !== null && Math.abs(z) > zThreshold)) {
+      throw new RecordError('ZSCORE signal disagrees with the reported z-score');
+    }
+    let fixedScore = hasZScoreSignal ? 35 : 0;
+    if (t.signals.includes('STRUCTURING')) fixedScore += 30;
+    if (t.signals.includes('VELOCITY')) fixedScore += 20;
+    if (t.signals.includes('ENTROPY')) fixedScore += 25;
+
+    // FRAUDSCAN scores the unrounded z, then writes six decimal places near bonus boundaries.
+    const halfUnit = 0.0000005;
+    const bonusAt = (absZ) => Math.min(25, Math.round(2 * (absZ - zThreshold)));
+    const minScore = Math.min(100, fixedScore + (hasZScoreSignal ? bonusAt(Math.abs(z) - halfUnit) : 0));
+    const maxScore = Math.min(100, fixedScore + (hasZScoreSignal ? bonusAt(Math.abs(z) + halfUnit) : 0));
+    if (score < minScore || score > maxScore) throw new RecordError('risk score disagrees with signals');
+    return {
+      id: t.id,
+      score,
+      z,
+      entropy,
+      signals: [...t.signals],
+    };
+  });
+  if (transactions.length !== n) throw new RecordError('risk transaction count does not match report');
+  const flagged = count(risk.flagged, 'flagged');
+  if (flagged > n) throw new RecordError('flagged count exceeds transaction count');
+  const flaggedTransactions = transactions.filter((txn) => txn.signals.length > 0);
+  if (flaggedTransactions.length !== flagged) throw new RecordError('flagged count does not match reported signals');
+  const benfordN = count(b.n, 'benford n');
+  const digitCounts = nums(b.counts, 9, 'benford counts', count);
+  if (benfordN !== n) throw new RecordError('Benford sample size does not match the transaction count');
+  if (digitCounts.reduce((total, digit) => total + digit, 0) !== benfordN) {
+    throw new RecordError('Benford digit counts do not match the sample size');
+  }
+  // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.
+  const roundingTolerance = 5e-7 + 1e-12;
+  const observed = nums(b.observed, 9, 'benford observed', fraction);
+  const observedProportions = digitCounts.map((digit) => benfordN ? digit / benfordN : 0);
+  if (observed.some((value, i) => Math.abs(value - observedProportions[i]) > roundingTolerance)) {
+    throw new RecordError('observed Benford proportions disagree with digit counts');
+  }
+
+  const expected = nums(b.expected, 9, 'benford expected', fraction);
+  const expectedProportions = digitCounts.map((_, i) => Math.log10(1 + 1 / (i + 1)));
+  if (expected.some((value, i) => Math.abs(value - expectedProportions[i]) > roundingTolerance)) {
+    throw new RecordError('expected Benford proportions disagree with the first-digit distribution');
+  }
+  const chi2 = num(b.chi2, 'chi2');
+  const mad = num(b.mad, 'mad');
+  if (chi2 < 0 || mad < 0) throw new RecordError('bad Benford distance');
+
+  const expectedChi2 = benfordN ? digitCounts.reduce((sum, digit, i) => {
+    const expectedCount = benfordN * expectedProportions[i];
+    return sum + (digit - expectedCount) ** 2 / expectedCount;
+  }, 0) : 0;
+  const expectedMad = expectedProportions.reduce((sum, value, i) =>
+    sum + Math.abs(observedProportions[i] - value), 0) / expectedProportions.length;
+  if (Math.abs(chi2 - expectedChi2) > roundingTolerance + 1e-12 * expectedChi2 ||
+      Math.abs(mad - expectedMad) > roundingTolerance) {
+    throw new RecordError('Benford distances disagree with digit counts');
+  }
+
+  // With eight degrees of freedom the survival function is Q(4, chi2 / 2).
+  const halfChi2 = expectedChi2 / 2;
+  const expectedPValue = Math.exp(-halfChi2) * (1 + halfChi2 + halfChi2 ** 2 / 2 + halfChi2 ** 3 / 6);
+  const pValue = fraction(b.pValue, 'p-value');
+  if (Math.abs(pValue - expectedPValue) > roundingTolerance) {
+    throw new RecordError('Benford p-value disagrees with chi-square');
+  }
+  const verdictBasis = requireBasis(b.verdictBasis, b.verdict, benfordN);
+  if (verdictBasis !== 'none') {
+    // Allow roundoff at shared boundaries between the Fortran and JavaScript calculations.
+    const tolerance = 1e-12;
+    const bands = verdictBasis === 'chi2'
+      ? { nonconforming: [0, 0.01], marginal: [0.01, 0.05], acceptable: [0.05, 1] }
+      : { close: [0, 0.006], acceptable: [0.006, 0.012], marginal: [0.012, 0.015], nonconforming: [0.015, 1] };
+    const [lower, upper] = bands[b.verdict];
+    const value = verdictBasis === 'chi2' ? expectedPValue : expectedMad;
+    if (value < lower - tolerance || value > upper + tolerance) {
+      throw new RecordError('Benford verdict disagrees with the reported sample distribution');
+    }
+  }
   return {
     schema: risk.schema,
-    n: num(risk.n, 'n'),
+    n,
     benford: {
-      n: num(b.n, 'benford n'),
-      counts: nums(b.counts, 9, 'benford counts'),
-      observed: nums(b.observed, 9, 'benford observed'),
-      expected: nums(b.expected, 9, 'benford expected'),
-      chi2: num(b.chi2, 'chi2'),
-      pValue: num(b.pValue, 'p-value'),
-      mad: num(b.mad, 'mad'),
+      n: benfordN,
+      counts: digitCounts,
+      observed,
+      expected,
+      chi2,
+      pValue,
+      mad,
       verdict: b.verdict,
-      verdictBasis: requireBasis(b.verdictBasis),
+      verdictBasis,
     },
     amounts: {
-      medianCents: num(risk.amounts.medianCents, 'median'),
-      madCents: num(risk.amounts.madCents, 'mad'),
-      minCents: num(risk.amounts.minCents, 'min'),
-      maxCents: num(risk.amounts.maxCents, 'max'),
-      histogram: { log10Edges: nums(h.log10Edges, counts.length + 1, 'edges'), counts },
+      medianCents, madCents, minCents, maxCents,
+      histogram: { log10Edges: edges, counts },
     },
     thresholds: {
-      ...Object.fromEntries(['z', 'zScaleFloor', 'velocityCount', 'velocityWindowS', 'entropyBits', 'entropyMinLength']
-        .map((k) => [k, num(risk.thresholds?.[k], k)])),
-      structuring: structuringBands(risk.thresholds?.structuring, num),
+      z: zThreshold,
+      zScaleFloor: positive('zScaleFloor', num),
+      velocityCount: positive('velocityCount', count),
+      velocityWindowS: positive('velocityWindowS', count),
+      entropyBits,
+      entropyMinLength: positive('entropyMinLength', count, 40),
+      structuring: structuringBands(risk.thresholds?.structuring),
     },
-    transactions: (Array.isArray(risk.transactions) ? risk.transactions : []).map((t) => {
-      if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
-      if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
-      return {
-        id: t.id,
-        score: num(t.score, 'score'),
-        z: t.z === null ? null : num(t.z, 'z'),
-        entropy: t.entropy === null ? null : num(t.entropy, 'entropy'),
-        signals: [...t.signals],
-      };
-    }),
-    flagged: num(risk.flagged, 'flagged'),
+    transactions,
+    flagged,
   };
 }

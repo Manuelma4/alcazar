@@ -40,6 +40,13 @@ const sender = (digit) => `${'a'.repeat(15)}${digit}`;
 const history = (who, count, cents) => Array.from({ length: count }, (_, i) => ({ sender: who, cents: cents + i * 37 }));
 
 describe('FRAUDSCAN is currency-aware', { skip: SKIP_REASON }, () => {
+  it('reports the maximum entropy of a full memo with distinct bytes', async () => {
+    const memo = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd';
+    const { byId } = await scan([{ sender: sender(1), cents: 5000, memo }]);
+    assert.equal(byId(1).entropy, 5.321928);
+    assert.ok(byId(1).signals.includes('ENTROPY'));
+  });
+
   it('never scores an amount against another currency', async () => {
     // Six transfers of about 50 EUR, then 5,000 SEK (about 450 EUR): an
     // outlier only if euros and kronor were the same thing.
@@ -53,6 +60,24 @@ describe('FRAUDSCAN is currency-aware', { skip: SKIP_REASON }, () => {
     const { byId } = await scan([...history(sender(2), 6, 5000), { sender: sender(2), cents: 500000 }]);
     assert.ok(byId(7).signals.includes('ZSCORE'));
     assert.ok(byId(7).z > 3.5);
+  });
+
+  it('accepts native scores on both sides of a serialized z-score bonus boundary', async () => {
+    const who = sender(2);
+    const medianCents = 1_000_000_000;
+    const cases = [[3.7499998, 35], [3.7500002, 36], [-3.7499998, 35], [-3.7500002, 36]];
+    // Five equal amounts give zero MAD and the native 0.25 log10 scale floor.
+    const amounts = cases.map(([z]) => Math.round(medianCents * 10 ** (z / 4)));
+    const { byId } = await scan([
+      ...Array.from({ length: 5 }, () => ({ sender: who, cents: medianCents })),
+      ...amounts.map((cents) => ({ sender: who, cents })),
+    ]);
+    for (const [i, [z, score]] of cases.entries()) {
+      const transaction = byId(i + 6);
+      assert.equal(transaction.z, Math.sign(z) * 3.75);
+      assert.equal(transaction.score, score);
+      assert.deepEqual(transaction.signals, ['ZSCORE']);
+    }
   });
 
   it('scores a small sender against the batch in its own currency only', async () => {

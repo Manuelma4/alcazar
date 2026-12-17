@@ -104,6 +104,31 @@ export function fitsIntegerDigits(bound, intDigits) {
 }
 
 /**
+ * Check the quotient without approximating a recurring decimal.
+ * @param {Bound|null} dividend
+ * @param {Bound|null} divisor
+ * @param {DataItem|null} receiver
+ * @param {boolean} rounded
+ * @returns {boolean}
+ */
+export function quotientFits(dividend, divisor, receiver, rounded) {
+  if (!dividend || !divisor || divisor.num === 0n || !receiver) return false;
+  const { intDigits, decDigits } = receiver;
+  if (intDigits === null || decDigits === null || intDigits + decDigits > MAX_DIGITS) return false;
+  const storedDigits = receiver.pic?.category === 'numeric' ? receiver.pic.length : intDigits + decDigits;
+  if (storedDigits <= 0 || storedDigits > intDigits + decDigits) return false;
+  // Leading P positions increase the scale without storing digits. Trailing P
+  // positions increase the unit of the least significant stored digit.
+  const unit = 10n ** BigInt(Math.max(0, intDigits - storedDigits));
+  const limit = 10n ** BigInt(storedDigits) * unit;
+  const numerator = dividend.num * 10n ** BigInt(divisor.scale + decDigits);
+  const denominator = divisor.num * 10n ** BigInt(dividend.scale);
+  if (!rounded) return numerator < denominator * limit;
+  // A quotient at or below the maximum representable magnitude fits regardless of the rounding mode.
+  return numerator <= denominator * (limit - unit);
+}
+
+/**
  * Bound of the arithmetic expression tokens[start, end); null when it
  * cannot be bounded (division, exponentiation, functions, unknown items).
  * @param {(operand: Operand) => DataItem|null} resolve

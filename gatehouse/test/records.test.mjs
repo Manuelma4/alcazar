@@ -44,6 +44,19 @@ describe('legacy output parsers', () => {
     assert.equal(txn.memo, '');
   });
 
+  it('checks ACCEPTED timestamps against the ALZDATE calendar and clock range', () => {
+    const read = (stamp) => parseAccepted(('TX-0015     ' + stamp + '23183b3f60a528b1' + '8916d2ad45793711' +
+      'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +
+      '000000004800000EURMOB').padEnd(206) + '\n');
+    for (const stamp of ['16010101000000', '20000229235959', '99991231235959']) {
+      assert.equal(read(stamp)[0].timestamp, stamp);
+    }
+    for (const stamp of ['16001231235959', '19000229000000', '20250230000000', '20250101240000',
+      '20250101006000', '20250101000060']) {
+      assert.throws(() => read(stamp), RecordError);
+    }
+  });
+
   it('rejects malformed ACCEPTED data, trimmed records included', () => {
     const line = 'TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
       'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) + '000000004800000EURMOB';
@@ -64,6 +77,13 @@ describe('legacy output parsers', () => {
     assert.equal(s.records, 2);
     assert.deepEqual({ ...s.totalsByCurrency }, { EUR: '12500' });
     assert.equal(s.ledgerHead, head);
+    const repeated = `ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nTOTAL-EUR=12500\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\nSELFTEST=PASS\n`;
+    assert.throws(() => parseSummary(repeated + 'TOTAL-EUR=1\n'), /duplicate summary field TOTAL-EUR/);
+    assert.throws(() => parseSummary(repeated + 'SELFTEST=PASS\n'), /duplicate summary field SELFTEST/);
+    assert.equal(s.selftest, 'PASS');
+    const incomplete = `ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\n`;
+    assert.throws(() => parseSummary(incomplete), /bad summary self-test/);
+    assert.throws(() => parseSummary(`${incomplete}SELFTEST=FAIL\n`), /bad summary self-test/);
     assert.throws(() => parseSummary('RECORDS=2\n'), RecordError);
   });
 
@@ -79,8 +99,8 @@ describe('legacy output parsers', () => {
   it('validates RISK.JSON against the contract', () => {
     const risk = {
       schema: 'alcazar.fraudscan/v1', n: 1,
-      benford: { n: 1, counts: [1, 0, 0, 0, 0, 0, 0, 0, 0], observed: [1, 0, 0, 0, 0, 0, 0, 0, 0], expected: Array(9).fill(0.1),
-        chi2: 2.3, pValue: 0.97, mad: 0.1, verdict: 'insufficient', verdictBasis: 'none' },
+      benford: { n: 1, counts: [1, 0, 0, 0, 0, 0, 0, 0, 0], observed: [1, 0, 0, 0, 0, 0, 0, 0, 0], expected: [0.301030, 0.176091, 0.124939, 0.096910, 0.079181, 0.066947, 0.057992, 0.051153, 0.045757],
+        chi2: 2.321928, pValue: 0.969518, mad: 0.155327, verdict: 'insufficient', verdictBasis: 'none' },
       amounts: { medianCents: 100, madCents: 0, minCents: 100, maxCents: 100, histogram: { log10Edges: [0, 0.25], counts: [1] } },
       thresholds: { z: 3.5, zScaleFloor: 0.25, structuring: [{ currency: 'EUR', lowCents: 900000, highCents: 1000000 }], velocityCount: 5,
         velocityWindowS: 600, entropyBits: 4, entropyMinLength: 20 },
@@ -88,14 +108,212 @@ describe('legacy output parsers', () => {
       flagged: 0,
     };
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: 2 })), /flagged count exceeds/);
+    const withEntropy = (entropy) => JSON.stringify({
+      ...risk, transactions: [{ ...risk.transactions[0], entropy }],
+    });
+    for (const value of [null, 0, 2.5, 5.321928]) {
+      assert.equal(parseRisk(withEntropy(value)).transactions[0].entropy, value);
+    }
+    assert.throws(() => parseRisk(withEntropy(-0.25)), /bad memo entropy/);
+    assert.throws(() => parseRisk(withEntropy(5.321929)), /bad memo entropy/);
+    const withEntropySignal = (entropy) => JSON.stringify({
+      ...risk, flagged: 1, transactions: [{ ...risk.transactions[0], score: 25, entropy, signals: ['ENTROPY'] }],
+    });
+    for (const value of [null, 3.99]) {
+      assert.throws(() => parseRisk(withEntropySignal(value)), /ENTROPY signal disagrees with memo entropy/);
+    }
+    assert.equal(parseRisk(withEntropySignal(4)).flagged, 1);
+    const withZScore = (z, signalled) => JSON.stringify({
+      ...risk, flagged: Number(signalled),
+      transactions: [{ ...risk.transactions[0], score: signalled ? 35 : 0, z, signals: signalled ? ['ZSCORE'] : [] }],
+    });
+    for (const [value, signalled] of [[null, true], [3.49, true], [-3.49, true], [3.51, false], [-3.51, false]]) {
+      assert.throws(() => parseRisk(withZScore(value, signalled)), /ZSCORE signal disagrees with the reported z-score/);
+    }
+    for (const [value, signalled] of [[null, false], [3.5, true], [-3.5, false], [-3.51, true]]) {
+      assert.equal(parseRisk(withZScore(value, signalled)).flagged, Number(signalled));
+    }
+    const withBenford = (benford) => JSON.stringify({ ...risk, benford: { ...risk.benford, ...benford } });
+    for (const benford of [
+      { verdictBasis: 'chi2', verdict: 'acceptable' },
+      { verdictBasis: 'mad', verdict: 'nonconforming' },
+      { verdictBasis: 'none', verdict: 'acceptable' },
+    ]) {
+      assert.throws(() => parseRisk(withBenford(benford)), /Benford verdict or basis disagrees with sample size/);
+    }
+    assert.throws(() => parseRisk(withBenford({ pValue: 0.05 })), /p-value disagrees with chi-square/);
+    for (const pValue of [-0.01, 1.01]) {
+      assert.throws(() => parseRisk(withBenford({ pValue })), /bad p-value/);
+    }
+    assert.throws(() => parseRisk(withBenford({ observed: [1.01, ...Array(8).fill(0)] })), /bad benford observed/);
+    assert.throws(() => parseRisk(withBenford({ expected: [-0.01, ...Array(8).fill(0.1)] })), /bad benford expected/);
+    assert.equal(parseRisk(withBenford({ pValue: 0.969518 })).benford.pValue, 0.969518);
+    for (const field of ['chi2', 'mad']) {
+      assert.throws(() => parseRisk(withBenford({ [field]: -0.01 })), /bad Benford distance/);
+    }
+    assert.throws(() => parseRisk(withBenford({ chi2: 99 })), /Benford distances disagree/);
+    assert.throws(() => parseRisk(withBenford({ mad: 0.21 })), /Benford distances disagree/);
+    // These values come from FRAUDSCAN on three synthetic amounts: 100, 200 and 300 cents.
+    const threeAmounts = {
+      ...risk,
+      n: 3,
+      transactions: ['T-1', 'T-2', 'T-3'].map((id) => ({ ...risk.transactions[0], id })),
+      amounts: {
+        ...risk.amounts, medianCents: 200, madCents: 100, maxCents: 300,
+        histogram: { log10Edges: [0, 3], counts: [3] },
+      },
+      benford: {
+        ...risk.benford, n: 3, counts: [1, 1, 1, ...Array(6).fill(0)],
+        observed: [0.333333, 0.333333, 0.333333, ...Array(6).fill(0)],
+        chi2: 2.668241, mad: 0.088431, pValue: 0.953424,
+      },
+    };
+    assert.deepEqual(parseRisk(JSON.stringify(threeAmounts)).benford.counts, threeAmounts.benford.counts);
+    // A report with the same amounts can change verdict basis as the sample grows.
+    for (const [n, verdictBasis] of [[50, 'chi2'], [1000, 'mad']]) {
+      const expected = risk.benford.expected.map((_, i) => Math.log10(1 + 1 / (i + 1)));
+      const chi2 = n * (1 / expected[0] - 1);
+      const halfChi2 = chi2 / 2;
+      const pValue = Math.exp(-halfChi2) * (1 + halfChi2 + halfChi2 ** 2 / 2 + halfChi2 ** 3 / 6);
+      const concentrated = {
+        ...risk, n,
+        transactions: Array.from({ length: n }, (_, i) => ({ ...risk.transactions[0], id: String(i) })),
+        amounts: { ...risk.amounts, histogram: { log10Edges: [0, 0.25], counts: [n] } },
+        benford: { ...risk.benford, n, counts: [n, ...Array(8).fill(0)], chi2, pValue,
+          verdictBasis, verdict: 'nonconforming' },
+      };
+      assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
+      concentrated.benford.verdict = 'acceptable';
+      assert.throws(() => parseRisk(JSON.stringify(concentrated)), /Benford verdict disagrees with/);
+    }
+    const uniform = Array(9).fill(1 / 9);
+    assert.throws(() => parseRisk(withBenford({ expected: uniform })), /expected Benford proportions disagree/);
+    const swapped = [0, 1, ...Array(7).fill(0)];
+    assert.throws(() => parseRisk(withBenford({ observed: swapped })), /observed Benford proportions disagree/);
+    const badSample = { ...risk.benford, n: 2, counts: [2, ...Array(8).fill(0)] };
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: badSample })), /Benford sample size/);
+    const badTotal = { ...risk.benford, counts: Array(9).fill(0) };
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: badTotal })), /Benford digit counts/);
+    const withScore = (score) => JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], score }] });
+    for (const score of [-1, 0.5, 101]) {
+      assert.throws(() => parseRisk(withScore(score)), /bad risk score/);
+    }
+    const maximum = { ...risk.transactions[0], score: 100, z: 6.5, entropy: 4, signals: ['ZSCORE', 'STRUCTURING', 'VELOCITY', 'ENTROPY'] };
+    assert.equal(parseRisk(JSON.stringify({ ...risk, transactions: [maximum], flagged: 1 })).transactions[0].score, 100);
+    const withoutScore = { ...risk.transactions[0], z: 3.75, signals: ['ZSCORE'] };
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [withoutScore], flagged: 1 })), /risk score disagrees with signals/);
+    const withoutSignals = { ...risk.transactions[0], score: 20 };
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [withoutSignals] })), /risk score disagrees with signals/);
+    const flagged = { ...risk.transactions[0], score: 41, z: 6.5, signals: ['ZSCORE'] };
+    assert.equal(parseRisk(JSON.stringify({ ...risk, transactions: [flagged], flagged: 1 })).flagged, 1);
+    for (const [signals, score, z] of [
+      [['STRUCTURING'], 29, null],
+      [['VELOCITY'], 21, null],
+      [['ENTROPY'], 24, null],
+      [['ZSCORE'], 40, 6.5],
+      [['ZSCORE'], 34, 3.75],
+      [['ZSCORE'], 37, 3.75],
+      [['ZSCORE'], 36, 3.749999],
+      [['ZSCORE', 'ENTROPY'], 84, -50],
+    ]) {
+      const wrong = { ...risk.transactions[0], signals, score, z, entropy: 4 };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [wrong], flagged: 1 })),
+        /risk score disagrees with signals/);
+    }
+    const combined = { ...flagged, signals: ['ZSCORE', 'VELOCITY'], score: 80, z: -50 };
+    assert.equal(parseRisk(JSON.stringify({ ...risk, transactions: [combined], flagged: 1 })).transactions[0].score, 80);
+    const repeatedSignal = { ...flagged, signals: ['ZSCORE', 'ZSCORE'] };
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [repeatedSignal], flagged: 1 })), /repeated risk signal/);
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [] })), /transaction count does not match/);
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: 1 })), /flagged count does not match/);
+    assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [flagged] })), /flagged count does not match/);
+
+    for (const n of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, n })), /bad n/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: n })), /bad flagged/);
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: { ...risk.benford, n } })), /bad benford n/);
+      const badCounts = { ...risk.benford, counts: [1, n, 0, 0, 0, 0, 0, 0, 0] };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, benford: badCounts })), /bad benford counts/);
+      const badAmounts = { ...risk.amounts, histogram: { ...risk.amounts.histogram, counts: [n] } };
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, amounts: badAmounts })), /bad histogram/);
+    }
+
+    for (const transactions of [undefined, null, {}, 7]) {
+      assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions })), /bad risk transactions/);
+    }
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, schema: 'other' })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], signals: ['EVIL'] }] })), RecordError);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [{ ...risk.transactions[0], id: '<script>' }] })), RecordError);
     assert.throws(() => parseRisk('{'), RecordError);
+    const hist = risk.amounts.histogram;
+    const withHistogram = (histogram) => JSON.stringify({ ...risk, amounts: { ...risk.amounts, histogram } });
+    assert.throws(() => parseRisk(withHistogram({ log10Edges: [0, 0.25, 0.5], counts: [0, 1] })),
+      /histogram bins disagree with the amount range/);
+    const upperBin = {
+      ...risk,
+      amounts: {
+        ...risk.amounts, minCents: 50000, medianCents: 50000, maxCents: 50000,
+        histogram: { log10Edges: [0, 0.25, 0.5], counts: [0, 1] },
+      },
+    };
+    assert.deepEqual(parseRisk(JSON.stringify(upperBin)).amounts.histogram.counts, [0, 1]);
+    assert.throws(() => parseRisk(withHistogram({ ...hist, counts: [2] })), /histogram count does not match/);
+    assert.throws(() => parseRisk(withHistogram({ ...hist, log10Edges: [0.25, 0] })), /histogram edges must increase/);
+    assert.throws(() => parseRisk(withHistogram({ ...hist, log10Edges: [0, 0] })), /histogram edges must increase/);
+    for (const bounds of [{ maxCents: 90 }, { minCents: 110 }, { medianCents: 100.5 }, { madCents: -1 }]) {
+      const badAmounts = { ...risk, amounts: { ...risk.amounts, ...bounds } };
+      assert.throws(() => parseRisk(JSON.stringify(badAmounts)), /bad amount summary/);
+    }
+    const badDispersion = { ...risk, amounts: { ...risk.amounts, madCents: 1 } };
+    assert.throws(() => parseRisk(JSON.stringify(badDispersion)), /bad amount summary/);
+    const emptyAmounts = { medianCents: 0, madCents: 0, minCents: 0, maxCents: 0 };
+    const emptyHistogram = { ...risk, n: 0, amounts: { ...emptyAmounts, histogram: { ...hist, counts: [0] } },
+      benford: { ...risk.benford, n: 0, counts: Array(9).fill(0), observed: Array(9).fill(0), chi2: 0, mad: 0.111111, pValue: 1 }, transactions: [] };
+    const emptyResult = parseRisk(JSON.stringify(emptyHistogram));
+    assert.deepEqual(emptyResult.amounts.histogram.counts, [0]);
+    assert.deepEqual(emptyResult.transactions, []);
+    const nonzeroEmpty = { ...emptyHistogram, amounts: { ...emptyHistogram.amounts, maxCents: 100 } };
+    assert.throws(() => parseRisk(JSON.stringify(nonzeroEmpty)), /bad amount summary/);
     assert.deepEqual(parseRisk(JSON.stringify(risk)).thresholds.structuring, [{ currency: 'EUR', lowCents: 900000, highCents: 1000000 }]);
+    for (const [field, value] of [
+      ['velocityCount', -1], ['velocityWindowS', 1.5], ['entropyMinLength', 20.25],
+      ['z', -1], ['zScaleFloor', 0], ['velocityWindowS', 0], ['velocityCount', 0],
+      ['entropyBits', -1], ['entropyBits', 6], ['entropyMinLength', 0], ['entropyMinLength', 41],
+    ]) {
+      const badThreshold = { ...risk, thresholds: { ...risk.thresholds, [field]: value } };
+      assert.throws(() => parseRisk(JSON.stringify(badThreshold)), (error) =>
+        error instanceof RecordError && error.message === `bad ${field}`);
+    }
     const band = (s) => JSON.stringify({ ...risk, thresholds: { ...risk.thresholds, structuring: s } });
     assert.throws(() => parseRisk(band([{ currency: 'eur', lowCents: 1, highCents: 2 }])), RecordError);
     assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 2, highCents: 1 }])), RecordError);
     assert.throws(() => parseRisk(band({ EUR: [1, 2] })), RecordError);
+    const eur = { currency: 'EUR', lowCents: 900000, highCents: 1000000 };
+    // FRAUDSCAN divides by ten before multiplying by nine.
+    const rounded = { ...eur, highCents: 1000009 };
+    assert.deepEqual(parseRisk(band([rounded])).thresholds.structuring, [rounded]);
+    for (const lowCents of [899999, 900001, 900008]) {
+      assert.throws(() => parseRisk(band([{ ...rounded, lowCents }])), /bad structuring band/);
+    }
+    const sek = { currency: 'SEK', lowCents: 9000000, highCents: 10000000 };
+    assert.deepEqual(parseRisk(band([eur, sek])).thresholds.structuring, [eur, sek]);
+    assert.throws(() => parseRisk(band([eur, { ...eur, highCents: 1100000 }])), /duplicate structuring currency/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 0.5, highCents: 2 }])), /bad structuring band/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 1, highCents: 2.5 }])), /bad structuring band/);
+    assert.throws(() => parseRisk(band([{ currency: 'EUR', lowCents: 1, highCents: Number.MAX_SAFE_INTEGER + 1 }])),
+      /bad structuring band/);
   });
+});
+
+
+it('rejects repeated fields in a legacy job summary', () => {
+  const valid = [
+    'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=2', 'ACCEPTED=1', 'REJECTED=1',
+    'TOTAL-EUR=1200', 'LEDGER-ENTRIES=2', `LEDGER-HEAD=${'a'.repeat(64)}`, 'SELFTEST=PASS',
+  ].join('\n');
+  for (const repeated of ['RECORDS=2', 'RECORDS=999', 'TOTAL-EUR=3']) {
+    assert.throws(() => parseSummary(`${valid}\n${repeated}\n`), /duplicate summary field/i);
+  }
+  assert.equal(parseSummary(`${valid}\n`).totalsByCurrency.EUR, '1200');
 });

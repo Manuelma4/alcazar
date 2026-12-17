@@ -105,6 +105,16 @@ describe('ALZ-COB-004 hard-coded credentials', () => {
 });
 
 describe('ALZ-COB-005 sensitive DISPLAY', () => {
+  for (const span of ['1:16', '1:', '1:99', '13:8', '0:4', 'WS-START:WS-LENGTH']) {
+    it(`flags full or unproven sensitive spans (${span})`, () => {
+      const found = hits({
+        data: ['01  WS-PAN PIC X(16).', '01  WS-START PIC 99.', '01  WS-LENGTH PIC 99.'],
+        procedure: [`    DISPLAY WS-PAN(${span})`],
+      }, 'ALZ-COB-005');
+      assert.equal(found.length, 1);
+    });
+  }
+
   it('flags card numbers, CVV, PIN, IBAN, passwords and tokens', () => {
     const found = hits({
       data: ['01  WS-PAN PIC X(16).', '01  WS-CARD-NUM PIC X(16).', '01  WS-CVV2 PIC 999.', '01  WS-PIN PIC 9(4).', '01  EMP-IBAN PIC X(34).', '01  WS-AUTH-TOKEN PIC X(32).'],
@@ -117,7 +127,8 @@ describe('ALZ-COB-005 sensitive DISPLAY', () => {
     const found = hits({
       data: ['01  WS-PAN-MASKED PIC X(16).', '01  WS-PAN PIC X(16).', '01  WS-SPINDLE PIC X.', '01  WS-COMPANY PIC X(20).', '01  WS-PIN-TRIES PIC 9.'],
       procedure: ['    DISPLAY "ENTER PIN" WS-PAN-MASKED', '    DISPLAY FUNCTION LENGTH(WS-PAN)', '    DISPLAY WS-SPINDLE WS-COMPANY WS-PIN-TRIES',
-        '    DISPLAY LENGTH OF WS-PAN', '    DISPLAY WS-PAN(1:6) "******" WS-PAN(13:4)'],
+        '    DISPLAY LENGTH OF WS-PAN', '    DISPLAY WS-PAN(1:6) "******" WS-PAN(13:4)',
+        '    DISPLAY WS-PAN(13:)'],
     }, 'ALZ-COB-005');
     assert.equal(found.length, 0);
   });
@@ -191,6 +202,42 @@ describe('ALZ-COB-008 alphanumeric truncation', () => {
 });
 
 describe('ALZ-COB-009 monetary arithmetic without ON SIZE ERROR', () => {
+  const divisionData = [
+    '01  WS-AMT PIC 9(6)V99.',
+    '01  WS-PAY PIC 9(4)V99.',
+    '01  WS-FEE PIC 9V99.',
+    '01  WS-TAX PIC 9P.',
+    '01  WS-PRICE PIC P9.',
+  ];
+
+  for (const [expression, expected] of [
+    ['WS-AMT BY 2 GIVING WS-PAY', 1],
+    ['2 INTO WS-AMT GIVING WS-PAY', 1],
+    ['0.5 INTO WS-PAY', 1],
+    ['2 INTO WS-PAY', 0],
+    ['WS-AMT BY 2 GIVING WS-AMT REMAINDER WS-FEE', 0],
+    ['1999999 BY 200 GIVING WS-PAY', 0],
+    ['1999999 BY 200 GIVING WS-PAY ROUNDED', 1],
+    ['95 BY 1 GIVING WS-TAX ROUNDED', 1],
+    ['95 BY 1 GIVING WS-TAX', 0],
+    ['90 BY 1 GIVING WS-TAX ROUNDED', 0],
+    ['0.1 BY 1 GIVING WS-PRICE', 1],
+    ['0.09 BY 1 GIVING WS-PRICE ROUNDED', 0],
+  ]) {
+    it(`checks quotient capacity for DIVIDE ${expression}`, () => {
+      const found = hits({ data: divisionData, procedure: [`    DIVIDE ${expression}`] }, 'ALZ-COB-009');
+      assert.equal(found.length, expected);
+    });
+  }
+
+  it('accepts a guarded DIVIDE that can overflow its quotient', () => {
+    const found = hits({
+      data: divisionData,
+      procedure: ['    DIVIDE WS-AMT BY 2 GIVING WS-PAY', '        ON SIZE ERROR CONTINUE', '    END-DIVIDE'],
+    }, 'ALZ-COB-009');
+    assert.equal(found.length, 0);
+  });
+
   it('flags ADD / SUBTRACT / MULTIPLY / COMPUTE into money fields', () => {
     const found = hits({
       data: ['01  WS-BAL PIC S9(7)V99.', '01  WS-AMT PIC S9(7)V99.', '01  WS-TOTAL PIC 9(7)V99.', '01  WS-FEE PIC 9(5)V99.'],

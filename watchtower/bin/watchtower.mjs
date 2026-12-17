@@ -12,13 +12,15 @@
  * The CLI reads source files and writes only the --output file; it never
  * executes anything and never follows symbolic links.
  */
-import { closeSync, constants, openSync, writeSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  accessSync, chmodSync, constants, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import {
   RULES, SEVERITIES, SOURCE_EXTENSIONS, VERSION, countAtOrAbove, formatText, scan, summarize, toSarif,
 } from '../src/index.mjs';
-import { collectFiles, copybookResolver, readSourceFile } from '../src/node/files.mjs';
+import { collectFiles, copybookResolver, fileIdentity, readSourceFile } from '../src/node/files.mjs';
 
 const EXIT_OK = 0;
 const EXIT_FINDINGS = 1;
@@ -86,7 +88,9 @@ function parseScanArgs(argv) {
     const takeValue = () => {
       if (eq !== -1) return arg.slice(eq + 1);
       const value = argv[i + 1];
-      if (value === undefined) throw new UsageError(`${name} needs a value`);
+      if (value === undefined || (value.startsWith('-') && value !== '-')) {
+        throw new UsageError(`${name} needs a value`);
+      }
       i += 1;
       return value;
     };
@@ -131,19 +135,37 @@ function warn(message) {
 }
 
 /**
- * Write the report without following a symbolic link at the destination.
+ * Write the report to a regular, single-link file outside the scan inputs.
+ * Replace the report only after the new output is complete.
  * @param {string} path
  * @param {string} data
+ * @param {Set<string>} inputs
+ * @param {import('../src/node/files.mjs').SourceFile[]} sources
  */
-function writeReport(path, data) {
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
-  const bytes = new TextEncoder().encode(data);
-  const fd = openSync(path, flags, 0o644);
+function writeReport(path, data, inputs, sources) {
+  let existingMode;
   try {
-    let offset = 0;
-    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
+    const stats = lstatSync(path, { bigint: true });
+    if (!stats.isFile() || stats.nlink !== 1n) throw new Error('expected a regular file with one hard link');
+    if (inputs.has(fileIdentity(stats)) || sources.some(({ path: source }) => {
+      const current = lstatSync(source, { bigint: true, throwIfNoEntry: false });
+      return current?.dev === stats.dev && current.ino === stats.ino;
+    })) {
+      throw new Error('report would overwrite a scan input: report destination is a scanned source or copybook');
+    }
+    accessSync(path, constants.W_OK);
+    existingMode = Number(stats.mode & 0o777n);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error;
+  }
+  const stage = mkdtempSync(join(dirname(path), '.watchtower-report-'));
+  try {
+    const temporary = join(stage, 'report');
+    writeFileSync(temporary, data, { mode: existingMode ?? 0o644, flag: 'wx' });
+    if (existingMode !== undefined) chmodSync(temporary, existingMode);
+    renameSync(temporary, path);
   } finally {
-    closeSync(fd);
+    rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -162,21 +184,27 @@ function runScan(argv) {
   }
   let ioError = false;
   const results = [];
+  const inputs = new Set();
   for (const file of collected.files) {
     let source;
     try {
-      source = readSourceFile(file.path);
+      source = readSourceFile(file.path, inputs);
     } catch (error) {
       warn(`error: cannot read ${file.rel}: ${/** @type {Error} */ (error).message}`);
       ioError = true;
       continue;
     }
-    const result = scan(source, { filename: file.rel, resolveCopybook: copybookResolver(file.path) });
+    const resolveCopybook = copybookResolver(file.path, inputs, (name, error) => {
+      warn(`error: cannot read COPY ${name} from ${file.rel}: ${/** @type {Error} */ (error).message}`);
+      ioError = true;
+    });
+    const result = scan(source, { filename: file.rel, resolveCopybook });
     results.push({ file: file.rel, ...result });
   }
+  if (ioError && args.output) return EXIT_USAGE;
   const report = render(results, args);
   try {
-    if (args.output) writeReport(resolve(cwd, args.output), report);
+    if (args.output) writeReport(resolve(cwd, args.output), report, inputs, collected.files);
     else process.stdout.write(report);
   } catch (error) {
     warn(`error: cannot write ${args.output}: ${/** @type {NodeJS.ErrnoException} */ (error).code ?? /** @type {Error} */ (error).message}`);

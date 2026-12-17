@@ -9,6 +9,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { extname, join, relative, sep } from 'node:path';
 
+if (process.argv.length > 3) {
+  console.error('usage: node scripts/check-unicode.mjs [root]');
+  process.exit(2);
+}
 const root = process.argv[2] ?? process.cwd();
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'build', 'var']);
 const TEXT = new Set(['.mjs', '.js', '.json', '.md', '.html', '.css', '.svg', '.yml', '.yaml', '.sh', '.cob', '.cbl',
@@ -22,8 +26,14 @@ const EXEMPT = /^examples\/vulnerable\/trojan_source\.[a-z]+$/;
 const SUSPICIOUS = /^[\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]$/u;
 const isSuspicious = (code) => SUSPICIOUS.test(String.fromCodePoint(code));
 
+function scanError(error) {
+  const name = relative(root, error.path ?? root) || '.';
+  console.error(`check-unicode: cannot scan ${name} (${error.code ?? 'I/O error'})`);
+  process.exit(2);
+}
+
 async function* files(dir) {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(scanError)) {
     if (entry.isSymbolicLink()) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -34,12 +44,23 @@ async function* files(dir) {
   }
 }
 
+// Preserve a leading BOM so it is checked like any other invisible character.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 let problems = 0;
+let invalidEncoding = false;
 for await (const path of files(root)) {
   const name = relative(root, path).split(sep).join('/');
   if (EXEMPT.test(name)) continue;
-  const lines = (await readFile(path, 'utf8')).split('\n');
-  lines.forEach((line, index) => {
+  const bytes = await readFile(path).catch(scanError);
+  let text;
+  try {
+    text = utf8.decode(bytes);
+  } catch {
+    console.error(`${name}: invalid UTF-8`);
+    invalidEncoding = true;
+    continue;
+  }
+  text.split('\n').forEach((line, index) => {
     let column = 0;
     for (const char of line) {
       column += 1;
@@ -53,6 +74,6 @@ for await (const path of files(root)) {
 }
 if (problems > 0) {
   console.error(`check-unicode: ${problems} suspicious character(s) found`);
-  process.exit(1);
 }
+if (problems > 0 || invalidEncoding) process.exit(1);
 console.log('check-unicode: no bidirectional or invisible characters');

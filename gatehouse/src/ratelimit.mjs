@@ -6,7 +6,7 @@ export class RateLimiter {
   /**
    * @param {{ capacity: number, refillPerSecond: number, maxClients?: number, now?: () => number }} options
    */
-  constructor({ capacity, refillPerSecond, maxClients = 10000, now = () => Date.now() }) {
+  constructor({ capacity, refillPerSecond, maxClients = 10000, now = () => performance.now() }) {
     this.capacity = capacity;
     this.refillPerMs = refillPerSecond / 1000;
     this.maxClients = maxClients;
@@ -24,8 +24,9 @@ export class RateLimiter {
     let bucket = this.buckets.get(client);
     if (bucket) {
       this.buckets.delete(client);
-      bucket.tokens = Math.min(this.capacity, bucket.tokens + (now - bucket.at) * this.refillPerMs);
-      bucket.at = now;
+      const refillAt = Math.max(now, bucket.at);
+      bucket.tokens = Math.min(this.capacity, bucket.tokens + (refillAt - bucket.at) * this.refillPerMs);
+      bucket.at = refillAt;
     } else {
       bucket = { tokens: this.capacity, at: now };
       if (this.buckets.size >= this.maxClients) {

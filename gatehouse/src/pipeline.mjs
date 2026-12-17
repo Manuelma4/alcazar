@@ -25,6 +25,12 @@ async function readJobFile(dir, name) {
   }
 }
 
+/** ALZMASK "I" keeps the first and last four characters of an accepted IBAN. */
+function maskedIban(iban) {
+  if (iban.length < 15 || iban.length > 34) return null;
+  return iban.slice(0, 4) + '*'.repeat(iban.length - 8) + iban.slice(-4);
+}
+
 /** ALZMASK "P": the last 4 digits, and the BIN (first 6) too from 15 digits up. */
 function maskedPan(pan) {
   if (!pan) return null;
@@ -38,30 +44,131 @@ function submittedCents(amount) {
   return m ? String(BigInt(m[1]) * 100n + BigInt((m[2] ?? '').padEnd(2, '0'))) : null;
 }
 
-/**
- * FRAUDSCAN's report is untrusted for meaning, not just for shape: it must
- * have scored exactly the accepted records, in order, its counts must add up
- * and its amount range must be theirs — a report that drops, invents or
- * silences a transfer is refused.
- */
+/** Middle of a sorted array, or zero when there are no accepted amounts. */
+function medianOfSorted(values) {
+  if (values.length === 0) return 0;
+  const high = Math.floor(values.length / 2);
+  return values.length % 2 ? values[high] : (values[high - 1] + values[high]) / 2;
+}
+
+/** Compare cumulative counts at each interior edge, allowing log10 roundoff on the edge. */
+function histogramMatches(histogram, sortedCents) {
+  const { log10Edges, counts } = histogram;
+  // FRAUDSCAN v1 emits 26 quarter-decade bins on a fixed scale starting at zero.
+  if (counts.length !== 26 || log10Edges.some((edge, index) => edge !== index / 4)) return false;
+  const logs = sortedCents.map((amount) => Math.log10(amount / 100));
+  const tolerance = 1e-12;
+  let below = 0;
+  let through = 0;
+  let reported = 0;
+  for (let bin = 0; bin < counts.length - 1; bin++) {
+    reported += counts[bin];
+    const edge = log10Edges[bin + 1];
+    while (below < logs.length && logs[below] < edge - tolerance) below++;
+    while (through < logs.length && logs[through] <= edge + tolerance) through++;
+    if (reported < below || reported > through) return false;
+  }
+  return reported + counts.at(-1) === sortedCents.length;
+}
+
+/** FRAUDSCAN v1 counts qualifying transfers per sender, across currency-specific bands. */
+function structuringMatches(risk, accepted) {
+  const bands = new Map(risk.thresholds.structuring.map((band) => [band.currency, band]));
+  if (bands.size !== risk.thresholds.structuring.length) return false;
+  const counts = new Map();
+  const qualifies = accepted.map(({ currency, amountCents, fromToken }) => {
+    const band = bands.get(currency);
+    const cents = Number(amountCents);
+    if (!band || cents < band.lowCents || cents >= band.highCents) return false;
+    counts.set(fromToken, (counts.get(fromToken) ?? 0) + 1);
+    return true;
+  });
+  return accepted.every(({ fromToken }, i) =>
+    risk.transactions[i].signals.includes('STRUCTURING') === (qualifies[i] && counts.get(fromToken) >= 2));
+}
+
+/** FRAUDSCAN flags every member of any qualifying window, including both endpoints. */
+function velocityMatches(risk, accepted) {
+  const { velocityCount, velocityWindowS } = risk.thresholds;
+  if (velocityCount < 1 || velocityWindowS < 1) return false;
+  const bySender = new Map();
+  for (const [index, { fromToken, timestamp }] of accepted.entries()) {
+    const iso = timestamp.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6Z');
+    const seconds = Date.parse(iso) / 1000;
+    if (!Number.isFinite(seconds)) return false;
+    if (!bySender.has(fromToken)) bySender.set(fromToken, []);
+    bySender.get(fromToken).push({ index, seconds });
+  }
+
+  const flagged = new Set();
+  for (const rows of bySender.values()) {
+    rows.sort((a, b) => a.seconds - b.seconds);
+    let start = 0;
+    let markedUntil = 0;
+    for (let end = 0; end < rows.length; end++) {
+      while (rows[end].seconds - rows[start].seconds > velocityWindowS) start++;
+      if (end - start + 1 < velocityCount) continue;
+      // Overlapping windows only need to mark the new suffix.
+      for (let j = Math.max(start, markedUntil); j <= end; j++) flagged.add(rows[j].index);
+      markedUntil = end + 1;
+    }
+  }
+  return risk.transactions.every((t, i) => t.signals.includes('VELOCITY') === flagged.has(i));
+}
+
+/** FRAUDSCAN v1 measures the first longest space-delimited token and prints six decimals. */
+function memoMatches({ entropy, signals }, memo, { entropyBits, entropyMinLength }) {
+  let token = '';
+  for (const word of memo.split(' ')) {
+    if (word.length > token.length) token = word;
+  }
+  if (!token) return entropy === null && !signals.includes('ENTROPY');
+  if (entropy === null) return false;
+  const counts = new Map();
+  for (const char of token) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const n of counts.values()) {
+    const p = n / token.length;
+    bits -= p * Math.log2(p);
+  }
+  if (Math.abs(bits - entropy) > 0.0000005 + 1e-12) return false;
+  return signals.includes('ENTROPY') === (token.length >= entropyMinLength && bits >= entropyBits);
+}
+
+/** Reconcile the report's counts, transfer order and amount summary with TXNGUARD output. */
 function riskMatches(risk, accepted) {
-  const sum = (values) => values.reduce((total, v) => total + v, 0);
+  // FRAUDSCAN v1 fixes both cutoffs. The report cannot choose its own alert policy.
+  if (risk.thresholds.entropyBits !== 4 || risk.thresholds.entropyMinLength !== 20) return false;
   // At most 15 digits of cents: exact as numbers.
-  const cents = accepted.map((record) => Number(record.amountCents));
+  const cents = accepted.map((record) => Number(record.amountCents)).sort((a, b) => a - b);
+  const firstDigits = Array(9).fill(0);
+  for (const record of accepted) {
+    const digit = Number(record.amountCents[0]);
+    if (digit < 1 || digit > 9) return false;
+    firstDigits[digit - 1]++;
+  }
+  const median = medianOfSorted(cents);
+  const deviations = cents.map((amount) => Math.abs(amount - median)).sort((a, b) => a - b);
   return risk.n === accepted.length && risk.transactions.length === accepted.length &&
-    risk.transactions.every((t, i) => t.id === accepted[i].id) &&
+    risk.transactions.every((t, i) => t.id === accepted[i].id &&
+      memoMatches(t, accepted[i].memo, risk.thresholds)) &&
     risk.flagged === risk.transactions.filter((t) => t.signals.length > 0).length &&
-    risk.benford.n === risk.n && sum(risk.benford.counts) === risk.n && sum(risk.amounts.histogram.counts) === risk.n &&
-    risk.amounts.minCents === (cents.length ? Math.min(...cents) : 0) &&
-    risk.amounts.maxCents === (cents.length ? Math.max(...cents) : 0);
+    risk.benford.n === risk.n && risk.benford.counts.every((count, i) => count === firstDigits[i]) &&
+    structuringMatches(risk, accepted) && velocityMatches(risk, accepted) &&
+    histogramMatches(risk.amounts.histogram, cents) &&
+    risk.amounts.minCents === (cents[0] ?? 0) &&
+    risk.amounts.maxCents === (cents.at(-1) ?? 0) &&
+    risk.amounts.medianCents === Math.round(median) &&
+    risk.amounts.madCents === Math.round(medianOfSorted(deviations));
 }
 
 export class Pipeline {
   /**
-   * @param {{ config: ReturnType<import('./config.mjs').loadConfig>, masterKey: Buffer }} options
+   * @param {{ config: ReturnType<import('./config.mjs').loadConfig>, masterKey: Buffer, log?: (level: string, message: string, fields: object) => void }} options
    */
-  constructor({ config, masterKey }) {
+  constructor({ config, masterKey, log = () => {} }) {
     this.config = config;
+    this.log = log;
     // Least privilege: the master key stays here (and is wiped by the
     // caller); each legacy program reads only the sub-keys it needs from
     // stdin — TXNGUARD seals and pseudonymises, LEDGERCK only verifies.
@@ -87,6 +194,7 @@ export class Pipeline {
       }
     });
     if (result.timedOut) throw new HttpError(504, 'P-TIMEOUT', `${name} exceeded ${jobTimeoutMs} ms`);
+    if (result.outputLimitExceeded) throw new HttpError(502, 'P-LEGACY', `${name} exceeded ${maxOutputBytes} bytes of output`);
     return result;
   }
 
@@ -100,7 +208,11 @@ export class Pipeline {
     try {
       return await this.execute(jobId, dir, transactions, validationMs);
     } catch (error) {
-      await rm(dir, { recursive: true, force: true });
+      try {
+        await rm(dir, { recursive: true, force: true });
+      } catch (cleanupError) {
+        this.log('warn', 'could not remove a failed job directory', { code: cleanupError.code });
+      }
       throw error;
     }
   }
@@ -285,6 +397,7 @@ export class Pipeline {
         if (!record || record.id !== t.id.trimEnd() || record.timestamp !== t.timestamp ||
             record.amountCents !== submittedCents(t.amount) || record.currency !== t.currency || record.channel !== t.channel ||
             record.memo !== (t.memo ?? '').trimEnd() || record.panMasked !== maskedPan(t.pan ?? '') ||
+            record.fromMasked !== maskedIban(t.from) || record.toMasked !== maskedIban(t.to) ||
             record.fromToken !== this.token(t.from) || record.toToken !== this.token(t.to)) {
           fail();
         }

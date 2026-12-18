@@ -255,7 +255,7 @@ export class Pipeline {
         accepted: await readFile(join(dir, 'ACCEPTED.DAT'), 'latin1'),
         rejected: await readFile(join(dir, 'REJECTED.DAT'), 'latin1'),
       };
-      summary = parseSummary(await readFile(join(dir, 'SUMMARY.DAT'), 'latin1'));
+      summary = parseSummary(await readFile(join(dir, 'SUMMARY.DAT'), 'latin1'), guard.code);
       accepted = parseAccepted(files.accepted);
       rejected = parseRejected(files.rejected);
       entries = parseLedger(files.ledger);

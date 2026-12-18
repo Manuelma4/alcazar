@@ -105,6 +105,19 @@ describe('legacy output parsers', () => {
     }
   });
 
+  it('requires the TXNGUARD return code to agree with the decisions and process exit', () => {
+    const read = (rejected, rc, exit) => parseSummary([
+      'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=1', 'ACCEPTED=' + (1 - rejected), 'REJECTED=' + rejected,
+      'LEDGER-ENTRIES=1', 'LEDGER-HEAD=' + 'a'.repeat(64), 'SELFTEST=PASS', rc, '',
+    ].join('\n'), exit);
+    assert.equal(read(0, 'RC=0', 0).accepted, 1);
+    assert.equal(read(1, 'RC=4', 4).rejected, 1);
+    for (const [rejected, rc, exit] of [[0, 'RC=4', 4], [1, 'RC=0', 0], [1, 'RC=4', 0],
+      [0, 'RC=0', 4], [0, 'RC=8', 0], [1, '', 4]]) {
+      assert.throws(() => read(rejected, rc, exit), RecordError);
+    }
+  });
+
   it('parses SUMMARY files and their per-currency totals', () => {
     const head = 'a'.repeat(64);
     const s = parseSummary(`ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nTOTAL-EUR=12500\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\nSELFTEST=PASS\nRC=4\n`);
@@ -344,7 +357,7 @@ describe('legacy output parsers', () => {
 it('rejects repeated fields in a legacy job summary', () => {
   const valid = [
     'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=2', 'ACCEPTED=1', 'REJECTED=1',
-    'TOTAL-EUR=1200', 'LEDGER-ENTRIES=2', `LEDGER-HEAD=${'a'.repeat(64)}`, 'SELFTEST=PASS',
+    'TOTAL-EUR=1200', 'LEDGER-ENTRIES=2', `LEDGER-HEAD=${'a'.repeat(64)}`, 'SELFTEST=PASS', 'RC=4',
   ].join('\n');
   for (const repeated of ['RECORDS=2', 'RECORDS=999', 'TOTAL-EUR=3']) {
     assert.throws(() => parseSummary(`${valid}\n${repeated}\n`), /duplicate summary field/i);

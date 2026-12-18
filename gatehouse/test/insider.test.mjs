@@ -70,7 +70,9 @@ describe('An insider inside a running job', { skip: SKIP_REASON }, () => {
       await writeFile(join(dir, 'LEDGER.DAT'), cut.text, 'latin1');
       await writeFile(join(dir, 'ACCEPTED.DAT'), records.accepted, 'latin1');
       await writeFile(join(dir, 'REJECTED.DAT'), records.rejected, 'latin1');
-      const summary = (await read(dir, 'SUMMARY.DAT')).replace(/^ACCEPTED=\d+$/m, 'ACCEPTED=1')
+      // Keep the shortened summary internally consistent so the external seal and batch size are checked.
+      const summary = (await read(dir, 'SUMMARY.DAT')).replace(/^RECORDS=\d+$/m, 'RECORDS=1')
+        .replace(/^ACCEPTED=\d+$/m, 'ACCEPTED=1')
         .replace(/^LEDGER-ENTRIES=\d+$/m, 'LEDGER-ENTRIES=1').replace(/^LEDGER-HEAD=[0-9a-f]+$/m, `LEDGER-HEAD=${cut.text.slice(248, 312)}`)
         .replace(/^TOTAL-EUR=\d+$/m, 'TOTAL-EUR=12500');
       await writeFile(join(dir, 'SUMMARY.DAT'), summary, 'latin1');

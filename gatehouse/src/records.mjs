@@ -167,7 +167,7 @@ export function parseLedgerLine(raw) {
 }
 
 /** SUMMARY.DAT: KEY=VALUE lines. */
-export function parseSummary(text) {
+export function parseSummary(text, processCode) {
   const out = Object.create(null);
   for (const line of lines(text)) {
     const match = /^([A-Z][A-Z0-9-]{0,19})=([ -~]{0,64})$/.exec(line);
@@ -190,11 +190,17 @@ export function parseSummary(text) {
   if (accepted + rejected !== records || ledgerEntries !== records) {
     throw new RecordError('inconsistent summary counts');
   }
+  const selftest = requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test');
+  // TXNGUARD seals completed batches with RC 4 for rejections and 0 otherwise.
+  const expected = rejected ? 4 : 0;
+  if (out.RC !== String(expected) || (processCode !== undefined && processCode !== expected)) {
+    throw new RecordError('inconsistent summary return code');
+  }
   return {
     job: out.JOB,
     records, accepted, rejected, ledgerEntries,
     ledgerHead: requirePattern(out['LEDGER-HEAD'] ?? '', /^[0-9a-f]{64}$/, 'ledger head'),
-    selftest: requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test'),
+    selftest,
     totalsByCurrency: totals,
   };
 }

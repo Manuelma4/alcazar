@@ -112,7 +112,7 @@ export function parseAccepted(text) {
       toMasked: field(line, 92, 34).trimEnd(),
       amountCents: String(BigInt(requirePattern(field(line, 126, 15), /^\d{15}$/, 'amount'))),
       currency: requirePattern(field(line, 141, 3), /^[A-Z]{3}$/, 'currency'),
-      channel: requirePattern(field(line, 144, 3), /^[A-Z]{3}$/, 'channel'),
+      channel: requirePattern(field(line, 144, 3), /^(?:ATM|WEB|POS|BRN|MOB|API)$/, 'channel'),
       panMasked: pan || null,
       memo: field(line, 166, 40).trimEnd(),
     };

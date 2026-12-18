@@ -44,6 +44,16 @@ describe('legacy output parsers', () => {
     assert.equal(txn.memo, '');
   });
 
+  it('accepts only channels allowed by TI-CHANNEL-VALID', () => {
+    const read = (channel) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
+      'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +
+      '000000004800000EUR' + channel).padEnd(206) + '\n');
+    for (const channel of ['ATM', 'WEB', 'POS', 'BRN', 'MOB', 'API']) {
+      assert.equal(read(channel)[0].channel, channel);
+    }
+    assert.throws(() => read('XYZ'), RecordError);
+  });
+
   it('checks ACCEPTED timestamps against the ALZDATE calendar and clock range', () => {
     const read = (stamp) => parseAccepted(('TX-0015     ' + stamp + '23183b3f60a528b1' + '8916d2ad45793711' +
       'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +

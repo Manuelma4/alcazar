@@ -172,7 +172,6 @@ export function parseSummary(text) {
   for (const line of lines(text)) {
     const match = /^([A-Z][A-Z0-9-]{0,19})=([ -~]{0,64})$/.exec(line);
     if (!match) throw new RecordError('bad summary line');
-    if (Object.hasOwn(out, match[1])) throw new RecordError(`duplicate summary field ${match[1]}`);
     const [, key, value] = match;
     if (Object.hasOwn(out, key)) throw new RecordError(`duplicate summary field ${key}`);
     out[key] = value;
@@ -184,12 +183,16 @@ export function parseSummary(text) {
     if (ccy) totals[ccy[1]] = String(BigInt(requirePattern(value, /^\d{1,18}$/, 'total')));
   }
   const count = (key) => Number(requirePattern(out[key] ?? '', /^\d{1,6}$/, key));
+  const records = count('RECORDS');
+  const accepted = count('ACCEPTED');
+  const rejected = count('REJECTED');
+  const ledgerEntries = count('LEDGER-ENTRIES');
+  if (accepted + rejected !== records || ledgerEntries !== records) {
+    throw new RecordError('inconsistent summary counts');
+  }
   return {
     job: out.JOB,
-    records: count('RECORDS'),
-    accepted: count('ACCEPTED'),
-    rejected: count('REJECTED'),
-    ledgerEntries: count('LEDGER-ENTRIES'),
+    records, accepted, rejected, ledgerEntries,
     ledgerHead: requirePattern(out['LEDGER-HEAD'] ?? '', /^[0-9a-f]{64}$/, 'ledger head'),
     selftest: requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test'),
     totalsByCurrency: totals,

@@ -84,6 +84,17 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRejected('000013A??? -?? ?  E101TXN-ID      POS=002\n'), RecordError);
   });
 
+  it('requires one decision and one sealed entry per summary record', () => {
+    const summary = [
+      'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=2', 'ACCEPTED=1', 'REJECTED=1',
+      'TOTAL-EUR=1200', 'LEDGER-ENTRIES=2', `LEDGER-HEAD=${'a'.repeat(64)}`, 'SELFTEST=PASS',
+    ].join('\n');
+    for (const field of ['ACCEPTED', 'REJECTED', 'LEDGER-ENTRIES']) {
+      const bad = summary.replace(new RegExp(`${field}=\\d+`), `${field}=0`);
+      assert.throws(() => parseSummary(bad + '\n'), /summary counts/);
+    }
+  });
+
   it('parses SUMMARY files and their per-currency totals', () => {
     const head = 'a'.repeat(64);
     const s = parseSummary(`ALZ-SUMMARY=1\nJOB=j-1\nRECORDS=2\nACCEPTED=1\nREJECTED=1\nTOTAL-EUR=12500\nLEDGER-ENTRIES=2\nLEDGER-HEAD=${head}\nSELFTEST=PASS\nRC=4\n`);

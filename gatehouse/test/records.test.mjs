@@ -94,6 +94,14 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRejected('000013A??? -?? ?  E101TXN-ID      POS=002\n'), RecordError);
   });
 
+  it('keeps REJECTED line numbers in input order within the TXNGUARD batch', () => {
+    const row = (n) => (String(n).padStart(6, '0') + 'T-1         E101TXN-ID      POS=002').padEnd(64) + '\n';
+    assert.deepEqual(parseRejected(row(1) + row(1000)).map((r) => r.line), [1, 1000]);
+    for (const bad of [row(0), row(1001), row(2) + row(2), row(3) + row(2)]) {
+      assert.throws(() => parseRejected(bad), RecordError);
+    }
+  });
+
   it('requires one decision and one sealed entry per summary record', () => {
     const summary = [
       'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=2', 'ACCEPTED=1', 'REJECTED=1',

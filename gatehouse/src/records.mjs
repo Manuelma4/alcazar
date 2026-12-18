@@ -121,9 +121,14 @@ export function parseAccepted(text) {
 
 /** REJECTED.DAT: 64-byte records. */
 export function parseRejected(text) {
+  let previous = 0;
   return strictRecords(text, REJECTED_LENGTH, 'rejected').map((line) => {
+    // TXNGUARD numbers the entire batch, so accepted records can leave gaps.
+    const number = Number(requirePattern(field(line, 0, 6), /^\d{6}$/, 'line number'));
+    if (number <= previous || number > 1000) throw new RecordError('invalid rejected line number');
+    previous = number;
     return {
-      line: Number(requirePattern(field(line, 0, 6), /^\d{6}$/, 'line number')),
+      line: number,
       legacyId: field(line, 6, 12).trimEnd(),
       code: requirePattern(field(line, 18, 4), /^E\d{3}$/, 'reason code'),
       field: field(line, 22, 12).trimEnd(),

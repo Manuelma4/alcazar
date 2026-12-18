@@ -57,6 +57,19 @@ describe('legacy output parsers', () => {
     }
   });
 
+  it('requires the ALZMASK card layout on both sides of the 15-digit boundary', () => {
+    const read = (pan) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
+      'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +
+      '000000004800000EURMOB' + pan).padEnd(206) + '\n');
+    for (const width of [12, 14, 15, 19]) {
+      const prefix = width >= 15 ? '123456' : '';
+      const mask = prefix + '*'.repeat(width - prefix.length - 4) + '7890';
+      assert.equal(read(mask)[0].panMasked, mask);
+      assert.throws(() => read(mask.replace('*', '1')), RecordError);
+      assert.throws(() => read(mask.slice(0, -1) + '*'), RecordError);
+    }
+  });
+
   it('rejects malformed ACCEPTED data, trimmed records included', () => {
     const line = 'TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
       'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) + '000000004800000EURMOB';

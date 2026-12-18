@@ -101,6 +101,8 @@ function acceptedTimestamp(value) {
 export function parseAccepted(text) {
   return strictRecords(text, ACCEPTED_LENGTH, 'accepted').map((line) => {
     const pan = field(line, 147, 19).trimEnd();
+    // ALZMASK exposes the final four digits and, only from length 15, the first six.
+    if (pan) requirePattern(pan, /^(?:\*{8,10}|\d{6}\*{5,9})\d{4}$/, 'masked card');
     return {
       id: requirePattern(field(line, 0, 12).trimEnd(), /^[A-Z0-9-]{1,12}$/, 'id'),
       timestamp: acceptedTimestamp(field(line, 12, 14)),
@@ -111,7 +113,7 @@ export function parseAccepted(text) {
       amountCents: String(BigInt(requirePattern(field(line, 126, 15), /^\d{15}$/, 'amount'))),
       currency: requirePattern(field(line, 141, 3), /^[A-Z]{3}$/, 'currency'),
       channel: requirePattern(field(line, 144, 3), /^[A-Z]{3}$/, 'channel'),
-      panMasked: pan === '' ? null : requirePattern(pan, /^[0-9*]{12,19}$/, 'masked card'),
+      panMasked: pan || null,
       memo: field(line, 166, 40).trimEnd(),
     };
   });

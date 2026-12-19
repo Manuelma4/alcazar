@@ -224,13 +224,17 @@ export function parseSeal(stdout) {
   return { entries: Number(m[1]), head: m[2] };
 }
 
+const LEDGER_FAILURES = new Set(['SEQ-GAP', 'CHAIN-BREAK', 'FORMAT', 'MAC-MISMATCH', 'RECORD-MISMATCH', 'KERNEL']);
+
 /** The single line LEDGERCK prints. */
 export function parseLedgerck(stdout) {
   const line = stdout.trim();
   let m = /^ALZ-LEDGER\|STATUS=OK\|ENTRIES=(\d{6})\|HEAD=([0-9a-f]{64})$/.exec(line);
   if (m) return { valid: true, entries: Number(m[1]), head: m[2], brokenAt: null, reason: null };
   m = /^ALZ-LEDGER\|STATUS=BROKEN\|ENTRIES=(\d{6})\|SEQ=(\d{6})\|REASON=([A-Z-]{1,16})$/.exec(line);
-  if (m) return { valid: false, entries: Number(m[1]), head: null, brokenAt: Number(m[2]), reason: m[3] };
+  if (m && Number(m[2]) === Number(m[1]) + 1 && LEDGER_FAILURES.has(m[3])) {
+    return { valid: false, entries: Number(m[1]), head: null, brokenAt: Number(m[2]), reason: m[3] };
+  }
   throw new RecordError('unexpected LEDGERCK output');
 }
 

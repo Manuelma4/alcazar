@@ -175,6 +175,18 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseLedgerck('ALZ-LEDGER|STATUS=OK'), RecordError);
   });
 
+  it('requires LEDGERCK to identify the first unverified entry and a known failure', () => {
+    const broken = 'ALZ-LEDGER|STATUS=BROKEN|ENTRIES=000000|SEQ=000001|REASON=';
+    for (const reason of ['SEQ-GAP', 'CHAIN-BREAK', 'FORMAT', 'MAC-MISMATCH', 'RECORD-MISMATCH', 'KERNEL']) {
+      assert.equal(parseLedgerck(broken + reason).brokenAt, 1);
+    }
+    assert.throws(() => parseLedgerck(broken + 'UNKNOWN'), RecordError);
+    for (const seq of ['000000', '000001', '000003']) {
+      assert.throws(() => parseLedgerck(
+        'ALZ-LEDGER|STATUS=BROKEN|ENTRIES=000001|SEQ=' + seq + '|REASON=SEQ-GAP'), RecordError);
+    }
+  });
+
   it('validates RISK.JSON against the contract', () => {
     const risk = {
       schema: 'alcazar.fraudscan/v1', n: 1,

@@ -40,6 +40,12 @@ const sender = (digit) => `${'a'.repeat(15)}${digit}`;
 const history = (who, count, cents) => Array.from({ length: count }, (_, i) => ({ sender: who, cents: cents + i * 37 }));
 
 describe('FRAUDSCAN is currency-aware', { skip: SKIP_REASON }, () => {
+  it('accepts half-cent rounding at the maximum possible median absolute deviation', async () => {
+    const { risk } = await scan([{ sender: sender(1), cents: 100 }, { sender: sender(2), cents: 101 }]);
+    assert.equal(risk.amounts.medianCents, 101);
+    assert.equal(risk.amounts.madCents, 1);
+  });
+
   it('reports the maximum entropy of a full memo with distinct bytes', async () => {
     const memo = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd';
     const { byId } = await scan([{ sender: sender(1), cents: 5000, memo }]);

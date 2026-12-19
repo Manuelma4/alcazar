@@ -308,8 +308,12 @@ export function parseRisk(text) {
   const { amounts } = risk;
   const [minCents, medianCents, maxCents, madCents] =
     nums([amounts.minCents, amounts.medianCents, amounts.maxCents, amounts.madCents], 4, 'amount summary', count);
+  // At least half the sample lies on the shorter side of the median.
+  // Even with two middle deviations, their average is at most half the range.
+  const range = maxCents - minCents;
   if (minCents > medianCents || medianCents > maxCents ||
-      madCents > maxCents - minCents || (n === 0 && maxCents !== 0)) {
+      madCents > Math.ceil(range / 2) || (n === 0 && maxCents !== 0) ||
+      (n > 0 && minCents === 0) || (n === 1 && range !== 0)) {
     throw new RecordError('bad amount summary');
   }
   if (counts.length === 0 || counts.reduce((total, bin) => total + bin, 0) !== n) {

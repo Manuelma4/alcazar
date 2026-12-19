@@ -365,6 +365,14 @@ describe('legacy output parsers', () => {
       const badAmounts = { ...risk, amounts: { ...risk.amounts, ...bounds } };
       assert.throws(() => parseRisk(JSON.stringify(badAmounts)), /bad amount summary/);
     }
+    for (const bounds of [{ minCents: 99 }, { maxCents: 101 }]) {
+      const singleton = { ...risk, amounts: { ...risk.amounts, ...bounds } };
+      assert.throws(() => parseRisk(JSON.stringify(singleton)), /bad amount summary/);
+    }
+    for (const bounds of [{ minCents: 0 }, { madCents: 101 }]) {
+      const badSample = { ...threeAmounts, amounts: { ...threeAmounts.amounts, ...bounds } };
+      assert.throws(() => parseRisk(JSON.stringify(badSample)), /bad amount summary/);
+    }
     const badDispersion = { ...risk, amounts: { ...risk.amounts, madCents: 1 } };
     assert.throws(() => parseRisk(JSON.stringify(badDispersion)), /bad amount summary/);
     const emptyAmounts = { medianCents: 0, madCents: 0, minCents: 0, maxCents: 0 };

@@ -97,6 +97,11 @@ function acceptedTimestamp(value) {
   return value;
 }
 
+// ALZIBAN accepts 15–34 characters. ALZMASK keeps only the first and last four.
+function maskedAccount(value) {
+  return requirePattern(value.trimEnd(), /^[A-Z]{2}\d{2}\*{7,26}[A-Z0-9]{4}$/, 'masked account');
+}
+
 /** ACCEPTED.DAT: 206-byte records. */
 export function parseAccepted(text) {
   return strictRecords(text, ACCEPTED_LENGTH, 'accepted').map((line) => {
@@ -108,8 +113,8 @@ export function parseAccepted(text) {
       timestamp: acceptedTimestamp(field(line, 12, 14)),
       fromToken: requirePattern(field(line, 26, 16), /^[0-9a-f]{16}$/, 'token'),
       toToken: requirePattern(field(line, 42, 16), /^[0-9a-f]{16}$/, 'token'),
-      fromMasked: field(line, 58, 34).trimEnd(),
-      toMasked: field(line, 92, 34).trimEnd(),
+      fromMasked: maskedAccount(field(line, 58, 34)),
+      toMasked: maskedAccount(field(line, 92, 34)),
       amountCents: String(BigInt(requirePattern(field(line, 126, 15), /^\d{15}$/, 'amount'))),
       currency: requirePattern(field(line, 141, 3), /^[A-Z]{3}$/, 'currency'),
       channel: requirePattern(field(line, 144, 3), /^(?:ATM|WEB|POS|BRN|MOB|API)$/, 'channel'),

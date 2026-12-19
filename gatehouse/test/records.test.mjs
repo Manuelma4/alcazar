@@ -44,6 +44,17 @@ describe('legacy output parsers', () => {
     assert.equal(txn.memo, '');
   });
 
+  it('rejects unmasked or missing account data in either ACCEPTED field', () => {
+    const mask = 'DE89**************3000';
+    const read = (from, to) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
+      from.padEnd(34) + to.padEnd(34) + '000000004800000EURMOB').padEnd(206) + '\n');
+    assert.equal(read(mask, 'GB82**************AB12')[0].toMasked, 'GB82**************AB12');
+    for (const bad of ['', mask.replace('*', '1'), mask.slice(0, -1) + '*', 'DE89******3000']) {
+      assert.throws(() => read(bad, mask), RecordError);
+      assert.throws(() => read(mask, bad), RecordError);
+    }
+  });
+
   it('accepts only channels allowed by TI-CHANNEL-VALID', () => {
     const read = (channel) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
       'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  RecordError, parseAccepted, parseLedgerck, parseRejected, parseRisk, parseSummary, txnInLines, txnInRecord,
+  RecordError, parseAccepted, parseLedgerck, parseRejected, parseRisk, parseSeal, parseSummary, txnInLines, txnInRecord,
 } from '../src/records.mjs';
 
 const TXN = {
@@ -122,6 +122,19 @@ describe('legacy output parsers', () => {
       const bad = summary.replace(new RegExp(`${field}=\\d+`), `${field}=0`);
       assert.throws(() => parseSummary(bad + '\n'), /summary counts/);
     }
+  });
+
+  it('enforces the TXNGUARD batch limit even when summary and seal counts agree', () => {
+    const head = 'a'.repeat(64);
+    const summary = (n) => parseSummary([
+      'ALZ-SUMMARY=1', 'JOB=j-example', 'RECORDS=' + n, 'ACCEPTED=0', 'REJECTED=' + n,
+      'LEDGER-ENTRIES=' + n, 'LEDGER-HEAD=' + head, 'SELFTEST=PASS', 'RC=4', '',
+    ].join('\n'));
+    const seal = (n) => parseSeal(`ALZ-SEAL|ENTRIES=${String(n).padStart(6, '0')}|HEAD=${head}\n`);
+    assert.equal(summary(1000).records, 1000);
+    assert.equal(seal(1000).entries, 1000);
+    assert.throws(() => summary(1001), RecordError);
+    assert.throws(() => seal(1001), RecordError);
   });
 
   it('requires the TXNGUARD return code to agree with the decisions and process exit', () => {

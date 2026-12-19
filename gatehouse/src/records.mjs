@@ -13,6 +13,8 @@ export const REJECTED_LENGTH = 64;
 export const LEDGER_LENGTH = 312;
 export const LEDGER_MAC_INPUT = 247;
 
+const MAX_BATCH_RECORDS = 1000; // TXNGUARD WS-MAX-RECORDS
+
 const TXNIN_LAYOUT = [
   ['id', 12],
   ['timestamp', 14],
@@ -130,7 +132,7 @@ export function parseRejected(text) {
   return strictRecords(text, REJECTED_LENGTH, 'rejected').map((line) => {
     // TXNGUARD numbers the entire batch, so accepted records can leave gaps.
     const number = Number(requirePattern(field(line, 0, 6), /^\d{6}$/, 'line number'));
-    if (number <= previous || number > 1000) throw new RecordError('invalid rejected line number');
+    if (number <= previous || number > MAX_BATCH_RECORDS) throw new RecordError('invalid rejected line number');
     previous = number;
     return {
       line: number,
@@ -197,7 +199,7 @@ export function parseSummary(text, processCode) {
   const accepted = count('ACCEPTED');
   const rejected = count('REJECTED');
   const ledgerEntries = count('LEDGER-ENTRIES');
-  if (accepted + rejected !== records || ledgerEntries !== records) {
+  if (records > MAX_BATCH_RECORDS || accepted + rejected !== records || ledgerEntries !== records) {
     throw new RecordError('inconsistent summary counts');
   }
   const selftest = requirePattern(out.SELFTEST ?? '', /^PASS$/, 'summary self-test');
@@ -218,7 +220,7 @@ export function parseSummary(text, processCode) {
 /** The line TXNGUARD prints on stdout at the end of a run: the anchor. */
 export function parseSeal(stdout) {
   const m = /^ALZ-SEAL\|ENTRIES=(\d{6})\|HEAD=([0-9a-f]{64})$/.exec(stdout.trim());
-  if (!m) throw new RecordError('unexpected TXNGUARD output');
+  if (!m || Number(m[1]) > MAX_BATCH_RECORDS) throw new RecordError('unexpected TXNGUARD output');
   return { entries: Number(m[1]), head: m[2] };
 }
 

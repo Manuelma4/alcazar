@@ -107,6 +107,8 @@ function maskedAccount(value) {
 /** ACCEPTED.DAT: 206-byte records. */
 export function parseAccepted(text) {
   return strictRecords(text, ACCEPTED_LENGTH, 'accepted').map((line) => {
+    const amount = BigInt(requirePattern(field(line, 126, 15), /^\d{15}$/, 'amount'));
+    if (amount === 0n) throw new RecordError('zero amount in accepted record');
     const pan = field(line, 147, 19).trimEnd();
     // ALZMASK exposes the final four digits and, only from length 15, the first six.
     if (pan) requirePattern(pan, /^(?:\*{8,10}|\d{6}\*{5,9})\d{4}$/, 'masked card');
@@ -117,7 +119,7 @@ export function parseAccepted(text) {
       toToken: requirePattern(field(line, 42, 16), /^[0-9a-f]{16}$/, 'token'),
       fromMasked: maskedAccount(field(line, 58, 34)),
       toMasked: maskedAccount(field(line, 92, 34)),
-      amountCents: String(BigInt(requirePattern(field(line, 126, 15), /^\d{15}$/, 'amount'))),
+      amountCents: String(amount),
       currency: requirePattern(field(line, 141, 3), /^[A-Z]{3}$/, 'currency'),
       channel: requirePattern(field(line, 144, 3), /^(?:ATM|WEB|POS|BRN|MOB|API)$/, 'channel'),
       panMasked: pan || null,

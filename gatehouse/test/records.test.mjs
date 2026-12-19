@@ -44,6 +44,15 @@ describe('legacy output parsers', () => {
     assert.equal(txn.memo, '');
   });
 
+  it('requires a positive cent amount in ACCEPTED records as TXNGUARD does', () => {
+    const read = (amount) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +
+      'ES91****************1332'.padEnd(34) + 'DE89**************3000'.padEnd(34) +
+      amount + 'EURMOB').padEnd(206) + '\n');
+    assert.equal(read('000000000000001')[0].amountCents, '1');
+    assert.throws(() => read('000000000000000'), RecordError);
+    assert.throws(() => read('-00000000000001'), RecordError);
+  });
+
   it('rejects unmasked or missing account data in either ACCEPTED field', () => {
     const mask = 'DE89**************3000';
     const read = (from, to) => parseAccepted(('TX-0015     20251020102900' + '23183b3f60a528b1' + '8916d2ad45793711' +

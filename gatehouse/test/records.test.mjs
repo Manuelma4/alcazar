@@ -277,7 +277,7 @@ describe('legacy output parsers', () => {
     histogram.counts = [2, 1];
     assert.throws(() => parseRisk(JSON.stringify({ ...threeAmounts, amounts })), /median bin/);
     // A report with the same amounts can change verdict basis as the sample grows.
-    for (const [n, verdictBasis] of [[50, 'chi2'], [1000, 'mad']]) {
+    for (const [n, verdictBasis] of [[50, 'chi2'], [1000, 'mad'], [1001, 'mad']]) {
       const expected = risk.benford.expected.map((_, i) => Math.log10(1 + 1 / (i + 1)));
       const chi2 = n * (1 / expected[0] - 1);
       const halfChi2 = chi2 / 2;
@@ -289,6 +289,10 @@ describe('legacy output parsers', () => {
         benford: { ...risk.benford, n, counts: [n, ...Array(8).fill(0)], chi2, pValue,
           verdictBasis, verdict: 'nonconforming' },
       };
+      if (n > 1000) {
+        assert.throws(() => parseRisk(JSON.stringify(concentrated)), /FRAUDSCAN capacity/);
+        continue;
+      }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
       concentrated.benford.verdict = 'acceptable';
       assert.throws(() => parseRisk(JSON.stringify(concentrated)), /Benford verdict disagrees with/);

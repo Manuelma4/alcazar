@@ -13,7 +13,7 @@ export const REJECTED_LENGTH = 64;
 export const LEDGER_LENGTH = 312;
 export const LEDGER_MAC_INPUT = 247;
 
-const MAX_BATCH_RECORDS = 1000; // TXNGUARD WS-MAX-RECORDS
+const MAX_BATCH_RECORDS = 1000; // TXNGUARD WS-MAX-RECORDS and FRAUDSCAN MAX_TXN
 
 const TXNIN_LAYOUT = [
   ['id', 12],
@@ -303,6 +303,9 @@ export function parseRisk(text) {
   if (!VERDICTS.has(b.verdict)) throw new RecordError('bad Benford verdict');
   const h = risk.amounts?.histogram ?? {};
   const n = count(risk.n, 'n');
+  if (n > MAX_BATCH_RECORDS || risk.transactions.length > MAX_BATCH_RECORDS) {
+    throw new RecordError('risk batch exceeds FRAUDSCAN capacity');
+  }
   const counts = nums(h.counts, undefined, 'histogram', count);
   const edges = nums(h.log10Edges, counts.length + 1, 'edges');
   const { amounts } = risk;

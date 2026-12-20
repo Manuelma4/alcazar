@@ -319,6 +319,11 @@ export function parseRisk(text) {
   if (n === 2 && (medianCents !== minCents + Math.ceil(range / 2) || madCents !== Math.ceil(range / 2))) {
     throw new RecordError('bad amount summary');
   }
+  // For three amounts the absolute deviations are zero and the two gaps
+  // from the middle amount. The smaller gap is their median.
+  if (n === 3 && madCents !== Math.min(medianCents - minCents, maxCents - medianCents)) {
+    throw new RecordError('bad amount summary');
+  }
   if (minCents > medianCents || medianCents > maxCents ||
       madCents > Math.ceil(range / 2) || (n === 0 && maxCents !== 0) ||
       (n > 0 && minCents === 0) || (n === 1 && range !== 0)) {

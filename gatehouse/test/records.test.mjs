@@ -270,6 +270,13 @@ describe('legacy output parsers', () => {
       },
     };
     assert.deepEqual(parseRisk(JSON.stringify(threeAmounts)).benford.counts, threeAmounts.benford.counts);
+    // With three transfers, the smaller gap to the median fixes the MAD.
+    const asymmetric = { ...threeAmounts.amounts, maxCents: 320 };
+    assert.equal(parseRisk(JSON.stringify({ ...threeAmounts, amounts: asymmetric })).amounts.madCents, 100);
+    for (const madCents of [99, 101]) {
+      const bad = { ...threeAmounts, amounts: { ...asymmetric, madCents } };
+      assert.throws(() => parseRisk(JSON.stringify(bad)), /bad amount summary/);
+    }
     // The middle observation in an odd sample must be in the median bin.
     const histogram = { log10Edges: [0, 0.25, 0.5], counts: [1, 2] };
     const amounts = { ...threeAmounts.amounts, histogram };

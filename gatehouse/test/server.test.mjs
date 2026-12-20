@@ -2,6 +2,7 @@
 // Integration tests: a real Gatehouse running the real COBOL / Fortran
 // binaries.
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { CSP } from '../src/http.mjs';
 import { SKIP_REASON, VALID, postJson, startGatehouse } from './helpers.mjs';
@@ -77,10 +78,38 @@ describe('Gatehouse', { skip: SKIP_REASON }, () => {
     assert.equal(res.status, 405);
   });
 
-  it('bounds the body size and rejects malformed JSON', async () => {
-    let res = await postJson(gh.base, '/api/batch', `{"transactions":["${'x'.repeat(600 * 1024)}"]}`);
-    assert.equal(res.status, 413);
-    res = await postJson(gh.base, '/api/batch', '{"transactions": [');
+  it('rejects an oversized Content-Length before reading the upload', async () => {
+    // Sending the body here races Gatehouse closing the connection after its 413.
+    const response = await new Promise((resolve, reject) => {
+      const req = request(gh.base + '/api/batch', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'content-length': 512 * 1024 + 1 },
+        signal: AbortSignal.timeout(5000),
+      }, resolve);
+      req.on('error', reject);
+      req.end();
+    });
+    response.resume();
+    assert.equal(response.statusCode, 413);
+    assert.equal(response.headers.connection, 'close');
+  });
+
+  it('counts streamed bytes at the 512 KiB limit without a Content-Length', async () => {
+    // Whitespace alone reaches the JSON parser only when the body fits.
+    for (const extra of [0, 1]) {
+      async function* chunks() {
+        yield Buffer.alloc(512 * 1024, 0x20);
+        if (extra) yield Buffer.from(' ');
+      }
+      const res = await fetch(gh.base + '/api/batch', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: chunks(), duplex: 'half',
+      });
+      assert.equal(res.status, extra ? 413 : 400);
+      assert.equal((await res.json()).error.code, extra ? 'P-SIZE' : 'P-JSON');
+    }
+  });
+
+  it('rejects malformed JSON and invalid UTF-8', async () => {
+    let res = await postJson(gh.base, '/api/batch', '{"transactions": [');
     assert.equal((await res.json()).error.code, 'P-JSON');
     res = await fetch(`${gh.base}/api/batch`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: Buffer.from([0x7b, 0xff, 0x7d]),

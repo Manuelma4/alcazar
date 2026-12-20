@@ -311,6 +311,11 @@ export function parseRisk(text) {
   // At least half the sample lies on the shorter side of the median.
   // Even with two middle deviations, their average is at most half the range.
   const range = maxCents - minCents;
+  // For two transfers both deviations equal half the range. FRAUDSCAN
+  // rounds the midpoint and the deviation independently with NINT.
+  if (n === 2 && (medianCents !== minCents + Math.ceil(range / 2) || madCents !== Math.ceil(range / 2))) {
+    throw new RecordError('bad amount summary');
+  }
   if (minCents > medianCents || medianCents > maxCents ||
       madCents > Math.ceil(range / 2) || (n === 0 && maxCents !== 0) ||
       (n > 0 && minCents === 0) || (n === 1 && range !== 0)) {

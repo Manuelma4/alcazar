@@ -46,6 +46,16 @@ describe('FRAUDSCAN is currency-aware', { skip: SKIP_REASON }, () => {
     assert.equal(risk.amounts.madCents, 1);
   });
 
+  it('checks both rounded statistics against the endpoints of a pair', async () => {
+    for (const cents of [101, 200]) {
+      const { risk } = await scan([{ sender: sender(1), cents: 100 }, { sender: sender(2), cents }]);
+      for (const field of ['medianCents', 'madCents']) {
+        const amounts = { ...risk.amounts, [field]: risk.amounts[field] - 1 };
+        assert.throws(() => parseRisk(JSON.stringify({ ...risk, amounts })), /bad amount summary/);
+      }
+    }
+  });
+
   it('reports the maximum entropy of a full memo with distinct bytes', async () => {
     const memo = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd';
     const { byId } = await scan([{ sender: sender(1), cents: 5000, memo }]);

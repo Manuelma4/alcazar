@@ -386,8 +386,8 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
     ['scores an id that was never sent', (risk) => { risk.transactions[1].id = 'NOT-IN-BATCH'; }, mismatch],
     ['leaves a transfer out', (risk) => { risk.transactions.pop(); }, malformed],
     ['reports another amount range', (risk) => { risk.amounts.maxCents += 1; }, mismatch],
-    ['changes the rounded amount median', (risk) => { risk.amounts.medianCents -= 1; }, mismatch],
-    ['changes the rounded median absolute deviation', (risk) => { risk.amounts.madCents -= 1; }, mismatch],
+    ['changes the rounded amount median', (risk) => { risk.amounts.medianCents -= 1; }, malformed],
+    ['changes the rounded median absolute deviation', (risk) => { risk.amounts.madCents -= 1; }, malformed],
   ];
   let work;
   let pipeline;
@@ -421,6 +421,15 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
       const mask = accepted[0][field];
       accepted[0][field] = mask.slice(0, 4) + '0' + mask.slice(5);
       assert.throws(() => check(accepted), (error) => error instanceof HttpError && error.code === 'P-LEGACY');
+    }
+  });
+
+  it('reconciles plausible medians and deviations with the four accepted transfers', async () => {
+    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '150.00' },
+      { ...batch[1], id: 'PAY-4', amount: '200.00' }];
+    for (const field of ['medianCents', 'madCents']) {
+      await assert.rejects(runLying((risk) => { risk.amounts[field] -= 1; }, transfers),
+        (error) => error instanceof HttpError && error.code === 'P-LEGACY' && mismatch.test(error.message));
     }
   });
 

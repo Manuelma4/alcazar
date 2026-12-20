@@ -270,6 +270,12 @@ describe('legacy output parsers', () => {
       },
     };
     assert.deepEqual(parseRisk(JSON.stringify(threeAmounts)).benford.counts, threeAmounts.benford.counts);
+    // The middle observation in an odd sample must be in the median bin.
+    const histogram = { log10Edges: [0, 0.25, 0.5], counts: [1, 2] };
+    const amounts = { ...threeAmounts.amounts, histogram };
+    assert.equal(parseRisk(JSON.stringify({ ...threeAmounts, amounts })).amounts.medianCents, 200);
+    histogram.counts = [2, 1];
+    assert.throws(() => parseRisk(JSON.stringify({ ...threeAmounts, amounts })), /median bin/);
     // A report with the same amounts can change verdict basis as the sample grows.
     for (const [n, verdictBasis] of [[50, 'chi2'], [1000, 'mad']]) {
       const expected = risk.benford.expected.map((_, i) => Math.log10(1 + 1 / (i + 1)));

@@ -519,14 +519,15 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   });
 
   it('reconciles all populated histogram bins with the input amounts', async () => {
-    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '220.00' }];
+    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '220.00' },
+      { ...batch[0], id: 'PAY-4', amount: '230.00' }, { ...batch[1], id: 'PAY-5', amount: '240.00' }];
     const { job } = await runLying(null, transfers);
-    assert.equal(job.risk.n, 3);
+    assert.equal(job.risk.n, 5);
     await assert.rejects(runLying((risk) => {
       const counts = risk.amounts.histogram.counts;
       const first = counts.findIndex((bin) => bin > 0);
       assert.equal(counts[first], 1);
-      assert.equal(counts[first + 1], 2);
+      assert.equal(counts[first + 1], 4);
       counts[first]++;
       counts[first + 1]--;
     }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&

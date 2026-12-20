@@ -339,6 +339,17 @@ export function parseRisk(text) {
     if (!withinBin(minLog, first) || !withinBin(maxLog, last)) {
       throw new RecordError('histogram bins disagree with the amount range');
     }
+    // Only odd samples have a median that must be an observed amount.
+    if (n % 2 === 1) {
+      let seen = 0;
+      const middle = counts.findIndex((bin) => {
+        seen += bin;
+        return seen > Math.floor(n / 2);
+      });
+      if (!withinBin(Math.log10(medianCents / 100), middle)) {
+        throw new RecordError('histogram disagrees with the median bin');
+      }
+    }
   }
   const positive = (key, check, limit = Infinity) => {
     const value = check(risk.thresholds?.[key], key);

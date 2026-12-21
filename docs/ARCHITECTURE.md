@@ -213,8 +213,10 @@ reporting thresholds are illustrative and set per currency, in its own units:
 RON — round figures near EUR 10,000. A deployment sets its own.
 `amounts` (median, MAD, range, histogram) describes the whole batch, all
 currencies together: the median, MAD and range in minor units, the
-histogram's edges as log10 of major units. Benford's law is scale-invariant,
-so the first-digit test holds across currencies.
+histogram's edges as log10 of major units. FRAUDSCAN counts the first
+digit of each positive integer amount in minor units. It pools those counts
+without converting currencies. A pooled verdict cannot identify which
+currency or individual transfer accounts for a deviation.
 
 Benford first-digit test: chi-square (8 d.o.f.) with p-value, and the mean
 absolute deviation (MAD). Nigrini's MAD thresholds — `close` (≤ 0.006),
@@ -224,6 +226,21 @@ they decide the verdict only from 1,000 amounts up. Between 50 and 999 amounts
 the chi-square p-value decides: `acceptable` (p ≥ 0.05), `marginal`
 (p ≥ 0.01), else `nonconforming`. Under 50 amounts: `insufficient`.
 `verdictBasis` says which rule was used (`mad`, `chi2` or `none`).
+
+### How Gatehouse checks a report
+
+[The parser](../gatehouse/src/records.mjs) can reject impossible totals
+before it sees the accepted transfers. For example, with three amounts of
+100, 200 and 300 cents, the minimum, median and maximum account for one
+leading digit each of 1, 2 and 3. With two amounts of 100 and 300 cents,
+the reported median is 200 cents even though neither amount starts with 2.
+
+[The pipeline](../gatehouse/src/pipeline.mjs) then recounts all nine digits
+from the accepted records. Two batches can share a minimum and maximum
+while their interior amounts have different leading digits. The
+[reconciliation test](../gatehouse/test/review.test.mjs) substitutes the
+digit report from another four-transfer batch to exercise this check.
+Both failures return `P-LEGACY` before Gatehouse publishes the job.
 
 ## 5. HTTP API (Gatehouse)
 

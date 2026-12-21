@@ -207,6 +207,12 @@ describe('legacy output parsers', () => {
       transactions: [{ id: 'T-1', score: 0, z: null, entropy: 2.5, signals: [] }],
       flagged: 0,
     };
+    // The ACCEPTED amount occupies columns 127 through 141.
+    const singleAmount = (cents) => JSON.stringify({ ...risk, amounts: {
+      ...risk.amounts, minCents: cents, maxCents: cents, medianCents: cents,
+    } });
+    assert.equal(parseRisk(singleAmount(100_000_000_000_000)).amounts.maxCents, 100_000_000_000_000);
+    assert.throws(() => parseRisk(singleAmount(1_000_000_000_000_000)), /bad amount summary/);
     assert.equal(parseRisk(JSON.stringify(risk)).transactions[0].id, 'T-1');
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, flagged: 2 })), /flagged count exceeds/);
     const withEntropy = (entropy) => JSON.stringify({
@@ -312,6 +318,11 @@ describe('legacy output parsers', () => {
         continue;
       }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
+      // A boundary amount always maps to the same bin, even if the
+      // report rounds its edge to exactly the observed log amount.
+      const splitTies = { ...concentrated, amounts: { ...risk.amounts,
+        histogram: { log10Edges: [-0.25, 0, 0.25], counts: [1, n - 1] } } };
+      assert.throws(() => parseRisk(JSON.stringify(splitTies)), /histogram bins disagree/);
       // If both middle values fall in the first bin, the median cannot be in the second.
       const split = n / 2;
       const report = (left) => JSON.stringify({

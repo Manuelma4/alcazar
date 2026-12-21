@@ -324,7 +324,8 @@ export function parseRisk(text) {
   if (n === 3 && madCents !== Math.min(medianCents - minCents, maxCents - medianCents)) {
     throw new RecordError('bad amount summary');
   }
-  if (minCents > medianCents || medianCents > maxCents ||
+  // FRAUDSCAN reads the 15-digit ACCEPTED field with I15.
+  if (maxCents > 999_999_999_999_999 || minCents > medianCents || medianCents > maxCents ||
       madCents > Math.ceil(range / 2) || (n === 0 && maxCents !== 0) ||
       (n > 0 && minCents === 0) || (n === 1 && range !== 0)) {
     throw new RecordError('bad amount summary');
@@ -344,7 +345,8 @@ export function parseRisk(text) {
     const withinBins = (value, lower, upper = lower) =>
       (lower === 0 || value >= edges[lower] - 1e-12) &&
       (upper === counts.length - 1 || value <= edges[upper + 1] + 1e-12);
-    if (!withinBins(minLog, first) || !withinBins(maxLog, last)) {
+    if ((minCents === maxCents && first !== last) ||
+        !withinBins(minLog, first) || !withinBins(maxLog, last)) {
       throw new RecordError('histogram bins disagree with the amount range');
     }
     // The median lies between the two central observations. For odd n

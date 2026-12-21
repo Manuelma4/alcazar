@@ -379,7 +379,7 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
     });
   }
   const cases = [
-    ['reports a different first-digit distribution', reportDifferentDigits, mismatch],
+    ['reports a different first-digit distribution', reportDifferentDigits, malformed],
     ['reports an unsupported histogram scale', (risk) => { risk.amounts.histogram.log10Edges[1] = 0.125; }, mismatch],
     ['declares an inconsistent transfer count', (risk) => { risk.n += 5; }, malformed],
     ['flags a transfer but reports nothing flagged', (risk) => { risk.transactions[0].signals = ['ZSCORE']; }, malformed],
@@ -408,6 +408,17 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
     };
     return pipeline.run(transfers, { validationMs: 0 }).finally(() => { pipeline.legacy = real; });
   };
+
+  it('reconciles interior first digits even when the reported extrema agree', async () => {
+    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '150.00' },
+      { ...batch[1], id: 'PAY-4', amount: '220.00' }];
+    const alternate = transfers.map((row) => row.id === 'PAY-3' ? { ...row, amount: '200.00' } : row);
+    const { job } = await runLying(null, alternate);
+    await assert.rejects(runLying((risk) => {
+      risk.benford = job.risk.benford;
+    }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+      mismatch.test(error.message));
+  });
 
   it('rejects altered IBAN masks even when the account tokens match', async () => {
     const { job } = await runLying(null);

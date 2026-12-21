@@ -422,6 +422,22 @@ export function parseRisk(text) {
   if (digitCounts.reduce((total, digit) => total + digit, 0) !== benfordN) {
     throw new RecordError('Benford digit counts do not match the sample size');
   }
+  // FRAUDSCAN counts the first digit of integer cents. The extrema and
+  // an odd sample's middle rank are observed even when their values tie.
+  if (n > 0) {
+    const required = Array(9).fill(0);
+    const index = (cents) => Number(String(cents)[0]) - 1;
+    if (minCents === maxCents) {
+      required[index(minCents)] = n;
+    } else {
+      required[index(minCents)]++;
+      required[index(maxCents)]++;
+      if (n % 2 === 1) required[index(medianCents)]++;
+    }
+    if (required.some((minimum, i) => digitCounts[i] < minimum)) {
+      throw new RecordError('Benford counts disagree with observed amounts');
+    }
+  }
   // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.
   const roundingTolerance = 5e-7 + 1e-12;
   const observed = nums(b.observed, 9, 'benford observed', fraction);

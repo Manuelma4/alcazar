@@ -270,6 +270,17 @@ describe('legacy output parsers', () => {
       },
     };
     assert.deepEqual(parseRisk(JSON.stringify(threeAmounts)).benford.counts, threeAmounts.benford.counts);
+    // Keep the Benford report internally consistent while changing the amounts.
+    for (const changes of [
+      { maxCents: 400 },
+      { maxCents: 1000 },
+      { medianCents: 150, madCents: 50 },
+      { minCents: 200, madCents: 0 },
+      { minCents: 200, maxCents: 200, madCents: 0 },
+    ]) {
+      const altered = { ...threeAmounts, amounts: { ...threeAmounts.amounts, ...changes } };
+      assert.throws(() => parseRisk(JSON.stringify(altered)), /Benford counts disagree with observed amounts/);
+    }
     // With three transfers, the smaller gap to the median fixes the MAD.
     const asymmetric = { ...threeAmounts.amounts, maxCents: 320 };
     assert.equal(parseRisk(JSON.stringify({ ...threeAmounts, amounts: asymmetric })).amounts.madCents, 100);
@@ -379,7 +390,7 @@ describe('legacy output parsers', () => {
     const upperBin = {
       ...risk,
       amounts: {
-        ...risk.amounts, minCents: 50000, medianCents: 50000, maxCents: 50000,
+        ...risk.amounts, minCents: 10000, medianCents: 10000, maxCents: 10000,
         histogram: { log10Edges: [0, 0.25, 0.5], counts: [0, 1] },
       },
     };

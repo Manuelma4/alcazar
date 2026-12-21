@@ -301,6 +301,15 @@ describe('legacy output parsers', () => {
         continue;
       }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
+      // If both middle values fall in the first bin, the median cannot be in the second.
+      const split = n / 2;
+      const report = (left) => JSON.stringify({
+        ...concentrated,
+        amounts: { ...risk.amounts, maxCents: 1000, medianCents: 550, madCents: 450,
+          histogram: { log10Edges: [0, 0.25, 0.5], counts: [left, n - left] } },
+      });
+      assert.equal(parseRisk(report(split)).amounts.medianCents, 550);
+      assert.throws(() => parseRisk(report(split + 1)), /median bin/);
       concentrated.benford.verdict = 'acceptable';
       assert.throws(() => parseRisk(JSON.stringify(concentrated)), /Benford verdict disagrees with/);
     }

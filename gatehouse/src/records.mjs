@@ -341,22 +341,26 @@ export function parseRisk(text) {
     const minLog = Math.log10(minCents / 100);
     const maxLog = Math.log10(maxCents / 100);
     // FRAUDSCAN clamps outliers to the end bins. Allow rounding at a bin edge.
-    const withinBin = (value, bin) =>
-      (bin === 0 || value >= edges[bin] - 1e-12) &&
-      (bin === counts.length - 1 || value <= edges[bin + 1] + 1e-12);
-    if (!withinBin(minLog, first) || !withinBin(maxLog, last)) {
+    const withinBins = (value, lower, upper = lower) =>
+      (lower === 0 || value >= edges[lower] - 1e-12) &&
+      (upper === counts.length - 1 || value <= edges[upper + 1] + 1e-12);
+    if (!withinBins(minLog, first) || !withinBins(maxLog, last)) {
       throw new RecordError('histogram bins disagree with the amount range');
     }
-    // Only odd samples have a median that must be an observed amount.
-    if (n % 2 === 1) {
+    // The median lies between the two central observations. For odd n
+    // both ranks point to the same value. Empty bins may separate them.
+    const binAt = (rank) => {
       let seen = 0;
-      const middle = counts.findIndex((bin) => {
+      return counts.findIndex((bin) => {
         seen += bin;
-        return seen > Math.floor(n / 2);
+        return seen >= rank;
       });
-      if (!withinBin(Math.log10(medianCents / 100), middle)) {
-        throw new RecordError('histogram disagrees with the median bin');
-      }
+    };
+    const lower = binAt(Math.ceil(n / 2));
+    const upper = binAt(Math.floor(n / 2) + 1);
+    const medianLog = Math.log10(medianCents / 100);
+    if (!withinBins(medianLog, lower, upper)) {
+      throw new RecordError('histogram disagrees with the median bin');
     }
   }
   const positive = (key, check, limit = Infinity) => {

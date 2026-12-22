@@ -332,6 +332,17 @@ describe('legacy output parsers', () => {
       });
       assert.equal(parseRisk(report(split)).amounts.medianCents, 550);
       assert.throws(() => parseRisk(report(split + 1)), /median bin/);
+      // Even if all values have the same first digit, dispersion must
+      // still fit the shorter distance from the median to an endpoint.
+      const narrow = (medianCents, madCents) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, medianCents, madCents, maxCents: 150,
+          histogram: { log10Edges: [0, 0.25], counts: [n] } },
+      });
+      assert.equal(parseRisk(narrow(101, 1)).amounts.madCents, 1);
+      assert.throws(() => parseRisk(narrow(101, 2)), /bad amount summary/);
+      // A true median of 149.5 and MAD of 0.5 both round up.
+      assert.equal(parseRisk(narrow(150, 1)).amounts.madCents, 1);
+      assert.throws(() => parseRisk(narrow(150, 2)), /bad amount summary/);
       concentrated.benford.verdict = 'acceptable';
       assert.throws(() => parseRisk(JSON.stringify(concentrated)), /Benford verdict disagrees with/);
     }

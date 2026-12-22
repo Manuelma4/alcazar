@@ -324,6 +324,14 @@ export function parseRisk(text) {
   if (n === 3 && madCents !== Math.min(medianCents - minCents, maxCents - medianCents)) {
     throw new RecordError('bad amount summary');
   }
+  // At least half the amounts lie on each side of the median. For
+  // even n, the two middle amounts have equal absolute deviations,
+  // so both middle deviations fit the shorter distance to an endpoint.
+  // NINT can round both the median and MAD up by half a cent.
+  const upperGap = maxCents - medianCents + (n % 2 === 0 ? 1 : 0);
+  if (madCents > Math.min(medianCents - minCents, upperGap)) {
+    throw new RecordError('bad amount summary');
+  }
   // FRAUDSCAN reads the 15-digit ACCEPTED field with I15.
   if (maxCents > 999_999_999_999_999 || minCents > medianCents || medianCents > maxCents ||
       madCents > Math.ceil(range / 2) || (n === 0 && maxCents !== 0) ||

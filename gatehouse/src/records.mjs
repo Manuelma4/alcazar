@@ -457,7 +457,14 @@ export function parseRisk(text) {
       required[index(maxCents)]++;
       if (n % 2 === 1) required[index(medianCents)]++;
     }
-    if (required.some((minimum, i) => digitCounts[i] < minimum)) {
+    // Find the first interval [d * scale, (d + 1) * scale) that ends
+    // above the minimum. Later intervals start at still larger amounts.
+    const possible = (digit) => {
+      let scale = 1;
+      while ((digit + 1) * scale <= minCents) scale *= 10;
+      return digit * scale <= maxCents;
+    };
+    if (digitCounts.some((seen, i) => seen < required[i] || (seen > 0 && !possible(i + 1)))) {
       throw new RecordError('Benford counts disagree with observed amounts');
     }
   }

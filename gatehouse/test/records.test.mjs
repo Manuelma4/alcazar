@@ -278,6 +278,18 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRisk(fourAmounts(125, 12)), /bad amount summary/);
     assert.equal(parseRisk(fourAmounts(112, 6)).amounts.madCents, 6);
     assert.throws(() => parseRisk(fourAmounts(112, 5)), /bad amount summary/);
+    // [100, 125, 125, 200] has one leading 2. Lowering the maximum by
+    // one cent rules that digit out without changing either middle rank.
+    const mixed = JSON.parse(fourAmounts(125, 13));
+    mixed.amounts.histogram.log10Edges = [0, 0.5];
+    mixed.amounts.maxCents = 200;
+    mixed.benford = {
+      ...mixed.benford, counts: [3, 1, ...Array(7).fill(0)], observed: [0.75, 0.25, ...Array(7).fill(0)],
+      chi2: 4.894057, mad: 0.116195, pValue: 0.768837,
+    };
+    assert.deepEqual(parseRisk(JSON.stringify(mixed)).benford.counts, mixed.benford.counts);
+    mixed.amounts.maxCents = 199;
+    assert.throws(() => parseRisk(JSON.stringify(mixed)), /Benford counts disagree with observed amounts/);
     // These values come from FRAUDSCAN on three synthetic amounts: 100, 200 and 300 cents.
     const threeAmounts = {
       ...risk,

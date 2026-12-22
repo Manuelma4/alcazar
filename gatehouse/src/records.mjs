@@ -324,6 +324,12 @@ export function parseRisk(text) {
   if (n === 3 && madCents !== Math.min(medianCents - minCents, maxCents - medianCents)) {
     throw new RecordError('bad amount summary');
   }
+  // With four amounts, the middle deviations are half the central
+  // spacing and the nearer endpoint gap. A half-cent rounding shift
+  // in the median requires at least half a cent of central deviation.
+  if (n === 4 && madCents < Math.ceil(Math.min(medianCents - minCents, maxCents - medianCents) / 2)) {
+    throw new RecordError('bad amount summary');
+  }
   // At least half the amounts lie on each side of the median. For
   // even n, the two middle amounts have equal absolute deviations,
   // so both middle deviations fit the shorter distance to an endpoint.

@@ -265,6 +265,19 @@ describe('legacy output parsers', () => {
     }
     assert.throws(() => parseRisk(withBenford({ chi2: 99 })), /Benford distances disagree/);
     assert.throws(() => parseRisk(withBenford({ mad: 0.21 })), /Benford distances disagree/);
+    // Four amounts with one leading digit. The smallest MAD for
+    // endpoints 100 and 150 and median 125 occurs at [100, 125, 125, 150].
+    const fourAmounts = (medianCents, madCents) => JSON.stringify({
+      ...risk, n: 4,
+      transactions: Array.from({ length: 4 }, (_, i) => ({ ...risk.transactions[0], id: String(i) })),
+      amounts: { ...risk.amounts, medianCents, madCents, maxCents: 150,
+        histogram: { log10Edges: [0, 0.25], counts: [4] } },
+      benford: { ...risk.benford, n: 4, counts: [4, ...Array(8).fill(0)], chi2: 9.287712, pValue: 0.318609 },
+    });
+    assert.equal(parseRisk(fourAmounts(125, 13)).amounts.madCents, 13);
+    assert.throws(() => parseRisk(fourAmounts(125, 12)), /bad amount summary/);
+    assert.equal(parseRisk(fourAmounts(112, 6)).amounts.madCents, 6);
+    assert.throws(() => parseRisk(fourAmounts(112, 5)), /bad amount summary/);
     // These values come from FRAUDSCAN on three synthetic amounts: 100, 200 and 300 cents.
     const threeAmounts = {
       ...risk,

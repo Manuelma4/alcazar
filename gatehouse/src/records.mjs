@@ -381,6 +381,9 @@ export function parseRisk(text) {
   const zThreshold = positive('z', num);
   // A token cannot exceed the 40-byte memo, even if every byte is distinct.
   const entropyBits = positive('entropyBits', num, Math.log2(40) + 0.0000005);
+  const entropyMinLength = positive('entropyMinLength', count, 40);
+  // A shorter token has at most log2(length) bits, even with all distinct bytes.
+  const shortTokenLimit = Math.log2(entropyMinLength - 1);
   const transactions = risk.transactions.map((t) => {
     if (typeof t?.id !== 'string' || !/^[A-Z0-9-]{1,12}$/.test(t.id)) throw new RecordError('bad risk id');
     if (!Array.isArray(t.signals) || !t.signals.every((s) => SIGNALS.has(s))) throw new RecordError('bad signals');
@@ -392,7 +395,11 @@ export function parseRisk(text) {
     if (entropy !== null && (entropy < 0 || entropy > Math.log2(40) + 0.0000005)) {
       throw new RecordError('bad memo entropy');
     }
-    if (t.signals.includes('ENTROPY') && (entropy === null || entropy < entropyBits)) {
+    const hasEntropySignal = t.signals.includes('ENTROPY');
+    // Only infer a missing signal when both conditions survive six-place rounding.
+    const minEntropy = entropy === null ? -Infinity : entropy - 0.0000005;
+    if ((hasEntropySignal && (entropy === null || entropy < entropyBits)) ||
+        (!hasEntropySignal && minEntropy >= entropyBits && minEntropy > shortTokenLimit)) {
       throw new RecordError('ENTROPY signal disagrees with memo entropy');
     }
     const z = t.z === null ? null : num(t.z, 'z');
@@ -520,7 +527,7 @@ export function parseRisk(text) {
       velocityCount: positive('velocityCount', count),
       velocityWindowS: positive('velocityWindowS', count),
       entropyBits,
-      entropyMinLength: positive('entropyMinLength', count, 40),
+      entropyMinLength,
       structuring: structuringBands(risk.thresholds?.structuring),
     },
     transactions,

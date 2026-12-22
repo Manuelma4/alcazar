@@ -218,7 +218,8 @@ describe('legacy output parsers', () => {
     const withEntropy = (entropy) => JSON.stringify({
       ...risk, transactions: [{ ...risk.transactions[0], entropy }],
     });
-    for (const value of [null, 0, 2.5, 5.321928]) {
+    // A 19-byte token with distinct bytes rounds to 4.247928 bits.
+    for (const value of [null, 0, 2.5, 4, 4.247928]) {
       assert.equal(parseRisk(withEntropy(value)).transactions[0].entropy, value);
     }
     assert.throws(() => parseRisk(withEntropy(-0.25)), /bad memo entropy/);
@@ -230,6 +231,10 @@ describe('legacy output parsers', () => {
       assert.throws(() => parseRisk(withEntropySignal(value)), /ENTROPY signal disagrees with memo entropy/);
     }
     assert.equal(parseRisk(withEntropySignal(4)).flagged, 1);
+    for (const value of [4.321928, 5.321928]) {
+      assert.throws(() => parseRisk(withEntropy(value)), /ENTROPY signal disagrees with memo entropy/);
+      assert.equal(parseRisk(withEntropySignal(value)).flagged, 1);
+    }
     const withZScore = (z, signalled) => JSON.stringify({
       ...risk, flagged: Number(signalled),
       transactions: [{ ...risk.transactions[0], score: signalled ? 35 : 0, z, signals: signalled ? ['ZSCORE'] : [] }],

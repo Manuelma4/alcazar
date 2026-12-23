@@ -380,6 +380,16 @@ export function parseRisk(text) {
     if (!withinBins(medianLog, lower, upper)) {
       throw new RecordError('histogram disagrees with the median bin');
     }
+    if (lower !== upper) {
+      // FRAUDSCAN averages the two central amounts in cents, then applies NINT.
+      // Bound the inner edges only. The first and last bins can contain outliers.
+      const upperMin = Math.ceil(100 * 10 ** (edges[upper] - 1e-12));
+      const lowerMax = Math.floor(100 * 10 ** (edges[lower + 1] + 1e-12));
+      if (medianCents < Math.round((minCents + upperMin) / 2) ||
+          medianCents > Math.round((lowerMax + maxCents) / 2)) {
+        throw new RecordError('histogram disagrees with the two median bins');
+      }
+    }
   }
   const positive = (key, check, limit = Infinity) => {
     const value = check(risk.thresholds?.[key], key);

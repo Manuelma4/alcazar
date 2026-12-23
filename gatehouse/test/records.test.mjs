@@ -291,6 +291,16 @@ describe('legacy output parsers', () => {
       chi2: 4.894057, mad: 0.116195, pValue: 0.768837,
     };
     assert.deepEqual(parseRisk(JSON.stringify(mixed)).benford.counts, mixed.benford.counts);
+    // Two amounts per bin put the central pair on opposite sides of 177.83 cents.
+    const split = (medianCents, madCents) => JSON.stringify({
+      ...mixed, amounts: { ...mixed.amounts, medianCents, madCents,
+        histogram: { log10Edges: [0, 0.25, 0.5], counts: [2, 2] } },
+    });
+    // [100, 100, 178, 200] and [100, 177, 199, 200].
+    assert.equal(parseRisk(split(139, 39)).amounts.medianCents, 139);
+    assert.equal(parseRisk(split(188, 12)).amounts.medianCents, 188);
+    assert.throws(() => parseRisk(split(138, 38)), /median bin/);
+    assert.throws(() => parseRisk(split(190, 10)), /median bin/);
     mixed.amounts.maxCents = 199;
     assert.throws(() => parseRisk(JSON.stringify(mixed)), /Benford counts disagree with observed amounts/);
     // These values come from FRAUDSCAN on three synthetic amounts: 100, 200 and 300 cents.

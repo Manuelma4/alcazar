@@ -281,6 +281,15 @@ describe('legacy output parsers', () => {
     assert.throws(() => parseRisk(fourAmounts(125, 12)), /bad amount summary/);
     assert.equal(parseRisk(fourAmounts(112, 6)).amounts.madCents, 6);
     assert.throws(() => parseRisk(fourAmounts(112, 5)), /bad amount summary/);
+    // The middle bin spans about 100.23 to 100.46 cents.
+    const narrow = JSON.parse(fourAmounts(125, 13));
+    narrow.amounts.histogram = { log10Edges: [0, 0.001, 0.002, 0.2], counts: [1, 0, 3] };
+    assert.equal(parseRisk(JSON.stringify(narrow)).amounts.medianCents, 125);
+    narrow.amounts.histogram.counts = [1, 1, 2];
+    assert.throws(() => parseRisk(JSON.stringify(narrow)), /whole cent/);
+    // Both middle amounts can land exactly on the lower edge at 125 cents.
+    narrow.amounts.histogram = { log10Edges: [0, Math.log10(1.25), 0.097, 0.2], counts: [1, 2, 1] };
+    assert.equal(parseRisk(JSON.stringify(narrow)).amounts.medianCents, 125);
     // [100, 125, 125, 200] has one leading 2. Lowering the maximum by
     // one cent rules that digit out without changing either middle rank.
     const mixed = JSON.parse(fourAmounts(125, 13));

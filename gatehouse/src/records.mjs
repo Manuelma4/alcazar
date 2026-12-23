@@ -365,6 +365,15 @@ export function parseRisk(text) {
         !withinBins(minLog, first) || !withinBins(maxLog, last)) {
       throw new RecordError('histogram bins disagree with the amount range');
     }
+    // Occupied interior bins must admit a whole cent. End bins may
+    // contain clamped amounts, and empty bins need no witness.
+    const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
+    const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
+    for (let i = first + 1; i < last; i += 1) {
+      if (counts[i] && binMin(i) > binMax(i)) {
+        throw new RecordError('occupied histogram bin cannot contain a whole cent');
+      }
+    }
     // The median lies between the two central observations. For odd n
     // both ranks point to the same value. Empty bins may separate them.
     const binAt = (rank) => {
@@ -383,8 +392,8 @@ export function parseRisk(text) {
     if (lower !== upper) {
       // FRAUDSCAN averages the two central amounts in cents, then applies NINT.
       // Bound the inner edges only. The first and last bins can contain outliers.
-      const upperMin = Math.ceil(100 * 10 ** (edges[upper] - 1e-12));
-      const lowerMax = Math.floor(100 * 10 ** (edges[lower + 1] + 1e-12));
+      const upperMin = binMin(upper);
+      const lowerMax = binMax(lower);
       if (medianCents < Math.round((minCents + upperMin) / 2) ||
           medianCents > Math.round((lowerMax + maxCents) / 2)) {
         throw new RecordError('histogram disagrees with the two median bins');

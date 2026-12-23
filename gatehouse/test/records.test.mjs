@@ -222,6 +222,9 @@ describe('legacy output parsers', () => {
     for (const value of [null, 0, 2.5, 4, 4.247928]) {
       assert.equal(parseRisk(withEntropy(value)).transactions[0].entropy, value);
     }
+    // A 40-byte token with one distinct outlier has the smallest positive entropy.
+    assert.equal(parseRisk(withEntropy(0.168661)).transactions[0].entropy, 0.168661);
+    assert.throws(() => parseRisk(withEntropy(0.168660)), /bad memo entropy/);
     assert.throws(() => parseRisk(withEntropy(-0.25)), /bad memo entropy/);
     assert.throws(() => parseRisk(withEntropy(5.321929)), /bad memo entropy/);
     const withEntropySignal = (entropy) => JSON.stringify({

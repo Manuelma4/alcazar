@@ -240,6 +240,8 @@ export function parseLedgerck(stdout) {
   throw new RecordError('unexpected LEDGERCK output');
 }
 
+// For up to 40 bytes, the least diverse nonconstant token has counts 39 and 1.
+const MIN_POSITIVE_ENTROPY = -(39 / 40) * Math.log2(39 / 40) - (1 / 40) * Math.log2(1 / 40);
 const SIGNALS = new Set(['ZSCORE', 'STRUCTURING', 'VELOCITY', 'ENTROPY']);
 const VERDICTS = new Set(['close', 'acceptable', 'marginal', 'nonconforming', 'insufficient']);
 
@@ -398,7 +400,8 @@ export function parseRisk(text) {
     if (score > 100) throw new RecordError('bad risk score');
     const entropy = t.entropy === null ? null : num(t.entropy, 'entropy');
     // FRAUDSCAN measures the longest token in a 40-byte memo, rounded to six decimal places.
-    if (entropy !== null && (entropy < 0 || entropy > Math.log2(40) + 0.0000005)) {
+    if (entropy !== null && entropy !== 0 &&
+        (entropy < MIN_POSITIVE_ENTROPY - 0.0000005 || entropy > Math.log2(40) + 0.0000005)) {
       throw new RecordError('bad memo entropy');
     }
     const hasEntropySignal = t.signals.includes('ENTROPY');

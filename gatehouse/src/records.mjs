@@ -472,12 +472,18 @@ export function parseRisk(text) {
     }
     // Find the first interval [d * scale, (d + 1) * scale) that ends
     // above the minimum. Later intervals start at still larger amounts.
-    const possible = (digit) => {
+    const possible = (digit, low, high) => {
       let scale = 1;
-      while ((digit + 1) * scale <= minCents) scale *= 10;
-      return digit * scale <= maxCents;
+      while ((digit + 1) * scale <= low) scale *= 10;
+      return digit * scale <= high;
     };
-    if (digitCounts.some((seen, i) => seen < required[i] || (seen > 0 && !possible(i + 1)))) {
+    // Even when the midpoint rounds up, at least half the observations
+    // must fit on each side of the reported median, including ties.
+    const capacity = (low, high) => digitCounts.reduce((sum, seen, i) =>
+      sum + (possible(i + 1, low, high) ? seen : 0), 0);
+    if (digitCounts.some((seen, i) => seen < required[i] ||
+        (seen > 0 && !possible(i + 1, minCents, maxCents))) ||
+        capacity(minCents, medianCents) < n / 2 || capacity(medianCents, maxCents) < n / 2) {
       throw new RecordError('Benford counts disagree with observed amounts');
     }
   }

@@ -409,15 +409,19 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
     return pipeline.run(transfers, { validationMs: 0 }).finally(() => { pipeline.legacy = real; });
   };
 
-  it('reconciles interior first digits even when the reported extrema agree', async () => {
-    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '150.00' },
-      { ...batch[1], id: 'PAY-4', amount: '220.00' }];
-    const alternate = transfers.map((row) => row.id === 'PAY-3' ? { ...row, amount: '200.00' } : row);
-    const { job } = await runLying(null, alternate);
-    await assert.rejects(runLying((risk) => {
-      risk.benford = job.risk.benford;
-    }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
-      mismatch.test(error.message));
+  it('distinguishes impossible digit counts from a plausible but mismatched batch', async () => {
+    // The alternate has only one amount below 200. It cannot have a median
+    // of 185, but a median of 220 requires checking the accepted records.
+    for (const [third, fourth, expected] of [['150.00', '220.00', malformed], ['190.00', '250.00', mismatch]]) {
+      const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: third },
+        { ...batch[1], id: 'PAY-4', amount: fourth }];
+      const alternate = transfers.map((row) => row.id === 'PAY-3' ? { ...row, amount: '200.00' } : row);
+      const { job } = await runLying(null, alternate);
+      await assert.rejects(runLying((risk) => {
+        risk.benford = job.risk.benford;
+      }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+        expected.test(error.message));
+    }
   });
 
   it('rejects altered IBAN masks even when the account tokens match', async () => {

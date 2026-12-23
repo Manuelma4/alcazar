@@ -301,6 +301,16 @@ describe('legacy output parsers', () => {
     assert.equal(parseRisk(split(188, 12)).amounts.medianCents, 188);
     assert.throws(() => parseRisk(split(138, 38)), /median bin/);
     assert.throws(() => parseRisk(split(190, 10)), /median bin/);
+    // Three leading ones force both central observations below 200 cents.
+    // [100, 199, 199, 200] rounds the median absolute deviation up to one.
+    mixed.amounts.medianCents = 199;
+    mixed.amounts.madCents = 1;
+    assert.equal(parseRisk(JSON.stringify(mixed)).amounts.medianCents, 199);
+    mixed.amounts.medianCents = 200;
+    mixed.amounts.madCents = 0;
+    assert.throws(() => parseRisk(JSON.stringify(mixed)), /Benford counts disagree/);
+    mixed.amounts.medianCents = 125;
+    mixed.amounts.madCents = 13;
     mixed.amounts.maxCents = 199;
     assert.throws(() => parseRisk(JSON.stringify(mixed)), /Benford counts disagree with observed amounts/);
     // These values come from FRAUDSCAN on three synthetic amounts: 100, 200 and 300 cents.

@@ -389,6 +389,12 @@ export function parseRisk(text) {
     if (!withinBins(medianLog, lower, upper)) {
       throw new RecordError('histogram disagrees with the median bin');
     }
+    // With integer cents a half-cent median gives deviations of at
+    // least 0.5, which NINT rounds up. Zero MAD therefore requires a
+    // strict majority at the exact median, all in the same bin.
+    if (madCents === 0 && counts[lower] <= n / 2) {
+      throw new RecordError('histogram cannot support zero MAD');
+    }
     if (lower !== upper) {
       // FRAUDSCAN averages the two central amounts in cents, then applies NINT.
       // Bound the inner edges only. The first and last bins can contain outliers.

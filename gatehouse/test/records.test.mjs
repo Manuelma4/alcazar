@@ -396,6 +396,14 @@ describe('legacy output parsers', () => {
       assert.throws(() => parseRisk(JSON.stringify(splitTies)), /histogram bins disagree/);
       // If both middle values fall in the first bin, the median cannot be in the second.
       const split = n / 2;
+      // A reported zero MAD needs more than half the amounts at 125 cents.
+      // Both middle ranks still fall in the middle bin with exactly half.
+      const ties = (middle) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, medianCents: 125, maxCents: 150,
+          histogram: { log10Edges: [0, 0.05, 0.15, 0.25], counts: [1, middle, n - middle - 1] } },
+      });
+      assert.equal(parseRisk(ties(split + 1)).amounts.madCents, 0);
+      assert.throws(() => parseRisk(ties(split)), /zero MAD/);
       const report = (left) => JSON.stringify({
         ...concentrated,
         amounts: { ...risk.amounts, maxCents: 1000, medianCents: 550, madCents: 450,

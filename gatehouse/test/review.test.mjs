@@ -534,7 +534,9 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   });
 
   it('reconciles all populated histogram bins with the input amounts', async () => {
-    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '220.00' },
+    // Both 125 and 180 start with 1 but straddle the bin boundary.
+    // Moving one count stays plausible until checked against the inputs.
+    const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '180.00' },
       { ...batch[0], id: 'PAY-4', amount: '230.00' }, { ...batch[1], id: 'PAY-5', amount: '240.00' }];
     const { job } = await runLying(null, transfers);
     assert.equal(job.risk.n, 5);

@@ -352,6 +352,8 @@ export function parseRisk(text) {
   if (edges.some((edge, index) => index > 0 && edge <= edges[index - 1])) {
     throw new RecordError('histogram edges must increase');
   }
+  const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
+  const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
   if (n > 0) {
     const first = counts.findIndex((bin) => bin > 0);
     const last = counts.findLastIndex((bin) => bin > 0);
@@ -367,8 +369,6 @@ export function parseRisk(text) {
     }
     // Occupied interior bins must admit a whole cent. End bins may
     // contain clamped amounts, and empty bins need no witness.
-    const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
-    const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
     for (let i = first + 1; i < last; i += 1) {
       if (counts[i] && binMin(i) > binMax(i)) {
         throw new RecordError('occupied histogram bin cannot contain a whole cent');
@@ -494,6 +494,16 @@ export function parseRisk(text) {
         (seen > 0 && !possible(i + 1, minCents, maxCents))) ||
         capacity(minCents, medianCents) < n / 2 || capacity(medianCents, maxCents) < n / 2) {
       throw new RecordError('Benford counts disagree with observed amounts');
+    }
+    // Each side of a histogram cut needs enough compatible leading
+    // digits. Include ties on either side to allow for edge rounding.
+    let below = 0;
+    for (let i = 1; i < counts.length; i += 1) {
+      below += counts[i - 1];
+      if (!below || below === n) continue;
+      if (below > capacity(minCents, binMax(i - 1)) || n - below > capacity(binMin(i), maxCents)) {
+        throw new RecordError('Benford counts disagree with histogram bins');
+      }
     }
   }
   // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.

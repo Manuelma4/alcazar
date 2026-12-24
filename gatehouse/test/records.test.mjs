@@ -300,6 +300,15 @@ describe('legacy output parsers', () => {
       chi2: 4.894057, mad: 0.116195, pValue: 0.768837,
     };
     assert.deepEqual(parseRisk(JSON.stringify(mixed)).benford.counts, mixed.benford.counts);
+    // [100, 100, 199, 200] rounds to the same median and MAD as
+    // [100, 100, 200, 200], but only one amount can start with 2.
+    const byDigit = structuredClone(mixed);
+    byDigit.amounts.medianCents = 150;
+    byDigit.amounts.madCents = 50;
+    byDigit.amounts.histogram = { log10Edges: [0, Math.log10(1.995), 0.5], counts: [3, 1] };
+    assert.equal(parseRisk(JSON.stringify(byDigit)).amounts.medianCents, 150);
+    byDigit.amounts.histogram.counts = [2, 2];
+    assert.throws(() => parseRisk(JSON.stringify(byDigit)), /Benford/);
     // Two amounts per bin put the central pair on opposite sides of 177.83 cents.
     const split = (medianCents, madCents) => JSON.stringify({
       ...mixed, amounts: { ...mixed.amounts, medianCents, madCents,

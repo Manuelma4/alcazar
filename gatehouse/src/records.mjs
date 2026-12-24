@@ -501,6 +501,14 @@ export function parseRisk(text) {
         capacity(minCents, medianCents) < n / 2 || capacity(medianCents, maxCents) < n / 2) {
       throw new RecordError('Benford counts disagree with observed amounts');
     }
+    // At least half the deviations fit within the MAD. If the true
+    // median is a half-cent, those deviations are also half-cents,
+    // leaving room for the rounded midpoint. Zero needs a strict majority.
+    const near = capacity(Math.max(minCents, medianCents - madCents),
+      Math.min(maxCents, medianCents + madCents));
+    if (madCents === 0 ? near <= n / 2 : near < n / 2) {
+      throw new RecordError('Benford counts disagree with MAD');
+    }
     // Each side of a histogram cut needs enough compatible leading
     // digits. Include ties on either side to allow for edge rounding.
     let below = 0;

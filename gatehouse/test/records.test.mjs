@@ -389,6 +389,16 @@ describe('legacy output parsers', () => {
         continue;
       }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
+      // Both 100 and 1000 start with 1. They can straddle 250, but no
+      // amount starting with 1 is within ten cents of that median.
+      const dispersed = (medianCents, madCents) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, medianCents, madCents, maxCents: 1000,
+          histogram: { log10Edges: [0, 1.25], counts: [n] } },
+      });
+      for (const mad of [0, 10]) {
+        assert.equal(parseRisk(dispersed(150, mad)).amounts.madCents, mad);
+        assert.throws(() => parseRisk(dispersed(250, mad)), /Benford counts disagree with MAD/);
+      }
       // A boundary amount always maps to the same bin, even if the
       // report rounds its edge to exactly the observed log amount.
       const splitTies = { ...concentrated, amounts: { ...risk.amounts,

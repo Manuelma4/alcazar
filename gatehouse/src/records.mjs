@@ -421,6 +421,11 @@ export function parseRisk(text) {
           medianCents > Math.round((lowerMax + maxCents) / 2)) {
         throw new RecordError('histogram disagrees with the two median bins');
       }
+      // The central pair is closest to the true midpoint. Rounding
+      // its distance up covers the half-cent shift of the median.
+      if (madCents < Math.max(medianCents - lowerMax, upperMin - medianCents)) {
+        throw new RecordError('MAD falls inside the gap between the median bins');
+      }
     }
   }
   const positive = (key, check, limit = Infinity) => {

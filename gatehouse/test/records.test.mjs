@@ -317,6 +317,10 @@ describe('legacy output parsers', () => {
     // [100, 100, 178, 200] and [100, 177, 199, 200].
     assert.equal(parseRisk(split(139, 39)).amounts.medianCents, 139);
     assert.equal(parseRisk(split(188, 12)).amounts.medianCents, 188);
+    // A median of 150 forces the lower middle amount to at most 122.
+    // Even the closest amounts are at least 28 cents from the midpoint.
+    assert.equal(parseRisk(split(150, 39)).amounts.madCents, 39); // 100, 122, 178, 200
+    assert.throws(() => parseRisk(split(150, 25)), /MAD/);
     assert.throws(() => parseRisk(split(138, 38)), /median bin/);
     assert.throws(() => parseRisk(split(190, 10)), /median bin/);
     // Three leading ones force both central observations below 200 cents.

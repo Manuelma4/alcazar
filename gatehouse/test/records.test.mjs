@@ -414,6 +414,16 @@ describe('legacy output parsers', () => {
       });
       assert.equal(parseRisk(ties(split + 1)).amounts.madCents, 0);
       assert.throws(() => parseRisk(ties(split)), /zero MAD/);
+      // The middle bin covers 113 through 141 cents. With a median
+      // of 125, only the outer bins can supply a deviation of 20.
+      const spread = (outer, madCents) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, medianCents: 125, maxCents: 150, madCents,
+          histogram: { log10Edges: [0, 0.05, 0.15, 0.25], counts: [outer, n - 2 * outer, outer] } },
+      });
+      assert.equal(parseRisk(spread(1, 10)).amounts.madCents, 10);
+      assert.equal(parseRisk(spread(split - 1, 20)).amounts.madCents, 20);
+      assert.throws(() => parseRisk(spread(1, 20)), /histogram.*MAD/);
+      assert.throws(() => parseRisk(spread(split - 1, 10)), /histogram.*MAD/);
       const report = (left) => JSON.stringify({
         ...concentrated,
         amounts: { ...risk.amounts, maxCents: 1000, medianCents: 550, madCents: 450,

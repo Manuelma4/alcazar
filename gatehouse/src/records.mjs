@@ -395,6 +395,23 @@ export function parseRisk(text) {
     if (madCents === 0 && counts[lower] <= n / 2) {
       throw new RecordError('histogram cannot support zero MAD');
     }
+    // At least half the absolute deviations lie on each side of the
+    // true MAD. NINT can shift the median and MAD by half a cent each.
+    if (madCents > 0) {
+      const slack = n % 2 === 0 ? 1 : 0;
+      let near = 0;
+      let far = 0;
+      for (let i = 0; i < counts.length; i += 1) {
+        if (!counts[i]) continue;
+        const low = i === 0 ? minCents : Math.max(minCents, binMin(i));
+        const high = i === counts.length - 1 ? maxCents : Math.min(maxCents, binMax(i));
+        const nearest = Math.max(0, low - medianCents, medianCents - high);
+        const farthest = Math.max(high - medianCents, medianCents - low);
+        if (nearest <= madCents + slack) near += counts[i];
+        if (farthest >= madCents - slack) far += counts[i];
+      }
+      if (near < n / 2 || far < n / 2) throw new RecordError('histogram cannot support the reported MAD');
+    }
     if (lower !== upper) {
       // FRAUDSCAN averages the two central amounts in cents, then applies NINT.
       // Bound the inner edges only. The first and last bins can contain outliers.

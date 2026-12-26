@@ -426,18 +426,22 @@ export function parseRisk(text) {
       if (madCents < Math.max(medianCents - lowerMax, upperMin - medianCents)) {
         throw new RecordError('MAD falls inside the gap between the median bins');
       }
-      if (n === 4) {
-        // The middle deviations are the central gap's half-width and
-        // the nearer endpoint distance. Try both midpoints that NINT
-        // can report as medianCents before rounding their average.
-        const lowerBound = (midpoint) => {
-          const halfWidth = Math.max(midpoint - lowerMax, upperMin - midpoint, 0);
-          const endpoint = Math.min(midpoint - minCents, maxCents - midpoint);
-          return Math.round((halfWidth + endpoint) / 2);
-        };
-        if (madCents < Math.min(lowerBound(medianCents), lowerBound(medianCents - 0.5))) {
-          throw new RecordError('MAD is too small for the median bins and endpoints');
-        }
+    }
+    if (n === 4) {
+      // The middle deviations are half the central gap and the nearer
+      // endpoint distance. Try both midpoints that NINT can report.
+      const fits = (midpoint) => {
+        const endpoint = Math.min(midpoint - minCents, maxCents - midpoint);
+        // Undo NINT on MAD to recover the possible central pair.
+        return [madCents, madCents - 0.5].some((mad) => {
+          const halfGap = 2 * mad - endpoint;
+          return halfGap >= 0 && halfGap <= endpoint &&
+            withinBins(Math.log10((midpoint - halfGap) / 100), lower) &&
+            withinBins(Math.log10((midpoint + halfGap) / 100), upper);
+        });
+      };
+      if (!fits(medianCents) && !fits(medianCents - 0.5)) {
+        throw new RecordError('MAD disagrees with the central amounts and endpoints');
       }
     }
   }

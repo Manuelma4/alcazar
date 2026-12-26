@@ -327,6 +327,15 @@ describe('legacy output parsers', () => {
     assert.equal(parseRisk(split(150, 50)).amounts.madCents, 50); // 100, 100, 199, 200
     assert.throws(() => parseRisk(split(138, 38)), /median bin/);
     assert.throws(() => parseRisk(split(190, 10)), /median bin/);
+    // The central bin allows 140 through 160 cents. With endpoints
+    // 100 and 200, even the widest central pair gives MAD 30.
+    const central = (madCents) => JSON.stringify({
+      ...mixed, amounts: { ...mixed.amounts, medianCents: 150, madCents,
+        histogram: { log10Edges: [0, Math.log10(1.395), Math.log10(1.605), 0.5], counts: [1, 2, 1] } },
+    });
+    assert.equal(parseRisk(central(30)).amounts.madCents, 30);
+    assert.equal(parseRisk(central(25)).amounts.madCents, 25);
+    assert.throws(() => parseRisk(central(31)), /MAD/);
     // Three leading ones force both central observations below 200 cents.
     // [100, 199, 199, 200] rounds the median absolute deviation up to one.
     mixed.amounts.medianCents = 199;

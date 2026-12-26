@@ -426,6 +426,19 @@ export function parseRisk(text) {
       if (madCents < Math.max(medianCents - lowerMax, upperMin - medianCents)) {
         throw new RecordError('MAD falls inside the gap between the median bins');
       }
+      if (n === 4) {
+        // The middle deviations are the central gap's half-width and
+        // the nearer endpoint distance. Try both midpoints that NINT
+        // can report as medianCents before rounding their average.
+        const lowerBound = (midpoint) => {
+          const halfWidth = Math.max(midpoint - lowerMax, upperMin - midpoint, 0);
+          const endpoint = Math.min(midpoint - minCents, maxCents - midpoint);
+          return Math.round((halfWidth + endpoint) / 2);
+        };
+        if (madCents < Math.min(lowerBound(medianCents), lowerBound(medianCents - 0.5))) {
+          throw new RecordError('MAD is too small for the median bins and endpoints');
+        }
+      }
     }
   }
   const positive = (key, check, limit = Infinity) => {

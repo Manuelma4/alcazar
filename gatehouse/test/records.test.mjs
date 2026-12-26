@@ -321,6 +321,10 @@ describe('legacy output parsers', () => {
     // Even the closest amounts are at least 28 cents from the midpoint.
     assert.equal(parseRisk(split(150, 39)).amounts.madCents, 39); // 100, 122, 178, 200
     assert.throws(() => parseRisk(split(150, 25)), /MAD/);
+    // The second middle deviation comes from an endpoint. With these bins,
+    // a central deviation of 28 and endpoint distance of 50 give MAD 39.
+    assert.throws(() => parseRisk(split(150, 38)), /MAD/);
+    assert.equal(parseRisk(split(150, 50)).amounts.madCents, 50); // 100, 100, 199, 200
     assert.throws(() => parseRisk(split(138, 38)), /median bin/);
     assert.throws(() => parseRisk(split(190, 10)), /median bin/);
     // Three leading ones force both central observations below 200 cents.

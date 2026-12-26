@@ -410,13 +410,22 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   };
 
   it('distinguishes impossible digit counts from a plausible but mismatched batch', async () => {
-    // The alternate has only one amount below 200. It cannot have a median
-    // of 185, but a median of 220 requires checking the accepted records.
-    for (const [third, fourth, expected] of [['150.00', '220.00', malformed], ['190.00', '250.00', mismatch]]) {
+    // A median of 220 alone would allow a second leading 2, but the
+    // reported MAD fixes the lower middle amount near 190. In the last
+    // case [199.99, 250.01] and [200, 250] round to the same median and MAD.
+    for (const [third, fourth, expected] of [
+      ['150.00', '220.00', malformed], ['190.00', '250.00', malformed], ['199.99', '250.01', mismatch],
+    ]) {
       const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: third },
         { ...batch[1], id: 'PAY-4', amount: fourth }];
       const alternate = transfers.map((row) => row.id === 'PAY-3' ? { ...row, amount: '200.00' } : row);
+      if (expected === mismatch) alternate[3] = { ...alternate[3], amount: '250.00' };
       const { job } = await runLying(null, alternate);
+      if (expected === mismatch) {
+        const original = await runLying(null, transfers);
+        assert.deepEqual(job.risk.amounts, original.job.risk.amounts);
+        assert.notDeepEqual(job.risk.benford.counts, original.job.risk.benford.counts);
+      }
       await assert.rejects(runLying((risk) => {
         risk.benford = job.risk.benford;
       }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
@@ -442,9 +451,14 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   it('reconciles plausible medians and deviations with the four accepted transfers', async () => {
     const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '150.00' },
       { ...batch[1], id: 'PAY-4', amount: '200.00' }];
-    for (const field of ['medianCents', 'madCents']) {
+    // With a 200.00 upper middle amount, lowering MAD by one cent
+    // forces it below 200 and contradicts the reported leading digits.
+    for (const [field, amount, expected] of [
+      ['medianCents', '200.00', mismatch], ['madCents', '200.00', malformed], ['madCents', '201.00', mismatch],
+    ]) {
+      transfers[3].amount = amount;
       await assert.rejects(runLying((risk) => { risk.amounts[field] -= 1; }, transfers),
-        (error) => error instanceof HttpError && error.code === 'P-LEGACY' && mismatch.test(error.message));
+        (error) => error instanceof HttpError && error.code === 'P-LEGACY' && expected.test(error.message));
     }
   });
 

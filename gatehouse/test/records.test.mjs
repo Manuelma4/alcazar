@@ -300,6 +300,13 @@ describe('legacy output parsers', () => {
       chi2: 4.894057, mad: 0.116195, pValue: 0.768837,
     };
     assert.deepEqual(parseRisk(JSON.stringify(mixed)).benford.counts, mixed.benford.counts);
+    // With a 220-cent maximum, a median of 190 and MAD 15 can come
+    // from [100, 190, 190, 220]. MAD 30 forces a second leading 2.
+    const distinct = structuredClone(mixed);
+    Object.assign(distinct.amounts, { medianCents: 190, maxCents: 220, madCents: 15 });
+    assert.equal(parseRisk(JSON.stringify(distinct)).amounts.madCents, 15);
+    distinct.amounts.madCents = 30;
+    assert.throws(() => parseRisk(JSON.stringify(distinct)), /Benford/);
     // [100, 100, 199, 200] rounds to the same median and MAD as
     // [100, 100, 200, 200], but only one amount can start with 2.
     const byDigit = structuredClone(mixed);

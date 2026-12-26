@@ -352,6 +352,7 @@ export function parseRisk(text) {
   if (edges.some((edge, index) => index > 0 && edge <= edges[index - 1])) {
     throw new RecordError('histogram edges must increase');
   }
+  const centralPairs = [];
   const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
   const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
   if (n > 0) {
@@ -430,17 +431,20 @@ export function parseRisk(text) {
     if (n === 4) {
       // The middle deviations are half the central gap and the nearer
       // endpoint distance. Try both midpoints that NINT can report.
-      const fits = (midpoint) => {
+      for (const midpoint of [medianCents, medianCents - 0.5]) {
         const endpoint = Math.min(midpoint - minCents, maxCents - midpoint);
         // Undo NINT on MAD to recover the possible central pair.
-        return [madCents, madCents - 0.5].some((mad) => {
+        for (const mad of [madCents, madCents - 0.5]) {
           const halfGap = 2 * mad - endpoint;
-          return halfGap >= 0 && halfGap <= endpoint &&
-            withinBins(Math.log10((midpoint - halfGap) / 100), lower) &&
-            withinBins(Math.log10((midpoint + halfGap) / 100), upper);
-        });
-      };
-      if (!fits(medianCents) && !fits(medianCents - 0.5)) {
+          if (halfGap < 0 || halfGap > endpoint) continue;
+          const left = midpoint - halfGap;
+          const right = midpoint + halfGap;
+          if (withinBins(Math.log10(left / 100), lower) && withinBins(Math.log10(right / 100), upper)) {
+            centralPairs.push([left, right]);
+          }
+        }
+      }
+      if (centralPairs.length === 0) {
         throw new RecordError('MAD disagrees with the central amounts and endpoints');
       }
     }
@@ -539,6 +543,15 @@ export function parseRisk(text) {
         (seen > 0 && !possible(i + 1, minCents, maxCents))) ||
         capacity(minCents, medianCents) < n / 2 || capacity(medianCents, maxCents) < n / 2) {
       throw new RecordError('Benford counts disagree with observed amounts');
+    }
+    // For four transfers, the same central pair must explain the
+    // histogram, the rounded median and MAD, and the leading digits.
+    if (n === 4 && !centralPairs.some(([left, right]) => {
+      const digits = Array(9).fill(0);
+      for (const cents of [minCents, left, right, maxCents]) digits[index(cents)]++;
+      return digits.every((value, i) => value === digitCounts[i]);
+    })) {
+      throw new RecordError('Benford counts disagree with the central amounts');
     }
     // At least half the deviations fit within the MAD. If the true
     // median is a half-cent, those deviations are also half-cents,

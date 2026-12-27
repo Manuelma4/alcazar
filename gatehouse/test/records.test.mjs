@@ -431,6 +431,20 @@ describe('legacy output parsers', () => {
       });
       assert.equal(parseRisk(interior(0)).amounts.maxCents, 1000);
       assert.throws(() => parseRisk(interior(1)), /Benford counts disagree with histogram bins/);
+      if (n === 50) {
+        // 48 × 100, 240 and 1000 cents. Both middle bins admit only
+        // leading twos, so they cannot each use the single observed two.
+        const shared = structuredClone(concentrated);
+        Object.assign(shared.benford, {
+          counts: [49, 1, ...Array(7).fill(0)], observed: [0.98, 0.02, ...Array(7).fill(0)],
+          chi2: 109.632565, mad: 0.150882, pValue: 0,
+        });
+        shared.amounts.maxCents = 1000;
+        shared.amounts.histogram = { log10Edges: [0, 0.35, 0.40, 0.45, 1.25], counts: [48, 1, 0, 1] };
+        assert.equal(parseRisk(JSON.stringify(shared)).amounts.maxCents, 1000);
+        shared.amounts.histogram.counts = [47, 1, 1, 1];
+        assert.throws(() => parseRisk(JSON.stringify(shared)), /Benford counts disagree with histogram bins/);
+      }
       // A boundary amount always maps to the same bin, even if the
       // report rounds its edge to exactly the observed log amount.
       const splitTies = { ...concentrated, amounts: { ...risk.amounts,

@@ -561,25 +561,31 @@ export function parseRisk(text) {
     if (madCents === 0 ? near <= n / 2 : near < n / 2) {
       throw new RecordError('Benford counts disagree with MAD');
     }
-    // Each side of a histogram cut needs enough compatible leading
-    // digits. Include ties on either side to allow for edge rounding.
-    // A digit may fit on both sides of successive cuts but nowhere
-    // inside the intervening bin. End bins are covered by the cuts.
-    for (let i = 1; i < counts.length - 1; i += 1) {
+    // Bins compete for the same observations. Group each bin by the
+    // leading digits it can use, allowing for rounded edges on both sides.
+    const demand = Array(1 << 9).fill(0);
+    for (let i = 0; i < counts.length; i += 1) {
       if (!counts[i]) continue;
-      const low = Math.max(minCents, binMin(i));
-      const high = Math.min(maxCents, binMax(i));
-      if (low > high || counts[i] > capacity(low, high)) {
-        throw new RecordError('Benford counts disagree with histogram bins');
+      const low = i === 0 ? minCents : Math.max(minCents, binMin(i));
+      const high = i === counts.length - 1 ? maxCents : Math.min(maxCents, binMax(i));
+      let mask = 0;
+      if (low <= high) {
+        for (let d = 0; d < 9; d += 1) {
+          if (possible(d + 1, low, high)) mask |= 1 << d;
+        }
+      }
+      demand[mask] += counts[i];
+    }
+    // Hall's condition over the 512 digit subsets. For each subset, sum
+    // the demand of all bins restricted to it, including empty choices.
+    for (let bit = 1; bit < demand.length; bit *= 2) {
+      for (let mask = bit; mask < demand.length; mask += 1) {
+        if (mask & bit) demand[mask] += demand[mask ^ bit];
       }
     }
-    let below = 0;
-    for (let i = 1; i < counts.length; i += 1) {
-      below += counts[i - 1];
-      if (!below || below === n) continue;
-      if (below > capacity(minCents, binMax(i - 1)) || n - below > capacity(binMin(i), maxCents)) {
-        throw new RecordError('Benford counts disagree with histogram bins');
-      }
+    if (demand.some((needed, mask) => needed > 0 && needed > digitCounts.reduce(
+      (sum, seen, i) => sum + ((mask & (1 << i)) ? seen : 0), 0))) {
+      throw new RecordError('Benford counts disagree with histogram bins');
     }
   }
   // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.

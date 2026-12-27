@@ -368,11 +368,20 @@ export function parseRisk(text) {
         !withinBins(minLog, first) || !withinBins(maxLog, last)) {
       throw new RecordError('histogram bins disagree with the amount range');
     }
-    // Occupied interior bins must admit a whole cent. End bins may
-    // contain clamped amounts, and empty bins need no witness.
+    // Ties belong to one bin even if a rounded edge admits the same
+    // cent on both sides. Reserve the endpoints and choose the smallest
+    // possible distinct amount in each occupied interior bin.
+    let previous = minCents;
     for (let i = first + 1; i < last; i += 1) {
-      if (counts[i] && binMin(i) > binMax(i)) {
+      if (!counts[i]) continue;
+      const low = binMin(i);
+      const high = binMax(i);
+      if (low > high) {
         throw new RecordError('occupied histogram bin cannot contain a whole cent');
+      }
+      previous = Math.max(previous + 1, low);
+      if (previous > high || previous >= maxCents) {
+        throw new RecordError('occupied histogram bins require distinct cent amounts');
       }
     }
     // The median lies between the two central observations. For odd n

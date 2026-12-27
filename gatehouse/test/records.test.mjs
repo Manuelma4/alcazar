@@ -445,6 +445,14 @@ describe('legacy output parsers', () => {
         shared.amounts.histogram.counts = [47, 1, 1, 1];
         assert.throws(() => parseRisk(JSON.stringify(shared)), /Benford counts disagree with histogram bins/);
       }
+      // Rounding can put 100 cents in either of the first two bins,
+      // but equal amounts cannot occupy both. A wider bin admits 101.
+      const adjacent = (edge) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, maxCents: 102,
+          histogram: { log10Edges: [-0.1, 0, edge, 0.1], counts: [n - 2, 1, 1] } },
+      });
+      assert.equal(parseRisk(adjacent(0.006)).amounts.maxCents, 102);
+      assert.throws(() => parseRisk(adjacent(0.001)), /distinct cent/);
       // A boundary amount always maps to the same bin, even if the
       // report rounds its edge to exactly the observed log amount.
       const splitTies = { ...concentrated, amounts: { ...risk.amounts,

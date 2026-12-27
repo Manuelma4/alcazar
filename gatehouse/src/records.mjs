@@ -563,6 +563,16 @@ export function parseRisk(text) {
     }
     // Each side of a histogram cut needs enough compatible leading
     // digits. Include ties on either side to allow for edge rounding.
+    // A digit may fit on both sides of successive cuts but nowhere
+    // inside the intervening bin. End bins are covered by the cuts.
+    for (let i = 1; i < counts.length - 1; i += 1) {
+      if (!counts[i]) continue;
+      const low = Math.max(minCents, binMin(i));
+      const high = Math.min(maxCents, binMax(i));
+      if (low > high || counts[i] > capacity(low, high)) {
+        throw new RecordError('Benford counts disagree with histogram bins');
+      }
+    }
     let below = 0;
     for (let i = 1; i < counts.length; i += 1) {
       below += counts[i - 1];

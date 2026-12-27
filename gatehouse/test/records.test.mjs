@@ -423,6 +423,14 @@ describe('legacy output parsers', () => {
         assert.equal(parseRisk(dispersed(150, mad)).amounts.madCents, mad);
         assert.throws(() => parseRisk(dispersed(250, mad)), /Benford counts disagree with MAD/);
       }
+      // Each cut allows leading ones on both sides, but the interior
+      // bin between 2.24 and 8.91 units cannot contain a leading one.
+      const interior = (middle) => JSON.stringify({
+        ...concentrated, amounts: { ...risk.amounts, maxCents: 1000,
+          histogram: { log10Edges: [0, 0.35, 0.95, 1.25], counts: [n - middle - 1, middle, 1] } },
+      });
+      assert.equal(parseRisk(interior(0)).amounts.maxCents, 1000);
+      assert.throws(() => parseRisk(interior(1)), /Benford counts disagree with histogram bins/);
       // A boundary amount always maps to the same bin, even if the
       // report rounds its edge to exactly the observed log amount.
       const splitTies = { ...concentrated, amounts: { ...risk.amounts,

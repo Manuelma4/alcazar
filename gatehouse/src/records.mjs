@@ -573,6 +573,7 @@ export function parseRisk(text) {
     // Bins compete for the same observations. Group each bin by the
     // leading digits it can use, allowing for rounded edges on both sides.
     const demand = Array(1 << 9).fill(0);
+    let seen = 0;
     for (let i = 0; i < counts.length; i += 1) {
       if (!counts[i]) continue;
       const low = i === 0 ? minCents : Math.max(minCents, binMin(i));
@@ -583,7 +584,24 @@ export function parseRisk(text) {
           if (possible(d + 1, low, high)) mask |= 1 << d;
         }
       }
-      demand[mask] += counts[i];
+      // Fixed ranks consume their actual digit even in a wide bin.
+      // Count distinct ranks once, including when all amounts tie.
+      let free = counts[i];
+      if (seen === 0) {
+        demand[1 << index(minCents)]++;
+        free--;
+      }
+      const middle = (n + 1) / 2;
+      if (n > 1 && n % 2 === 1 && seen < middle && middle <= seen + counts[i]) {
+        demand[1 << index(medianCents)]++;
+        free--;
+      }
+      seen += counts[i];
+      if (n > 1 && seen === n) {
+        demand[1 << index(maxCents)]++;
+        free--;
+      }
+      demand[mask] += free;
     }
     // Hall's condition over the 512 digit subsets. For each subset, sum
     // the demand of all bins restricted to it, including empty choices.

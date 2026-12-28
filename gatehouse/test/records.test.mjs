@@ -442,6 +442,13 @@ describe('legacy output parsers', () => {
         shared.amounts.maxCents = 1000;
         shared.amounts.histogram = { log10Edges: [0, 0.35, 0.40, 0.45, 1.25], counts: [48, 1, 0, 1] };
         assert.equal(parseRisk(JSON.stringify(shared)).amounts.maxCents, 1000);
+        shared.amounts.histogram.log10Edges[4] = 1.4;
+        // The last bin admits a leading one or two, but a maximum of
+        // 2000 must consume the only two, leaving none for 224 to 251 cents.
+        shared.amounts.maxCents = 2000;
+        assert.throws(() => parseRisk(JSON.stringify(shared)), /Benford counts disagree with histogram bins/);
+        shared.amounts.maxCents = 1000;
+        assert.equal(parseRisk(JSON.stringify(shared)).amounts.maxCents, 1000);
         shared.amounts.histogram.counts = [47, 1, 1, 1];
         assert.throws(() => parseRisk(JSON.stringify(shared)), /Benford counts disagree with histogram bins/);
       }

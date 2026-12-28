@@ -420,6 +420,14 @@ describe('legacy output parsers', () => {
         });
         assert.equal(parseRisk(tiedMinimum(26)).amounts.madCents, 0);
         assert.throws(() => parseRisk(tiedMinimum(1)), /zero MAD/);
+        // The first bin includes the minimum, 25 cents from the median.
+        // 100, 25 × 125, 135 and 24 × 150 give a MAD of ten cents.
+        const spread = (first) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, medianCents: 125, maxCents: 150, madCents: 10,
+            histogram: { log10Edges: [0, 0.15, 0.25], counts: [first, n - first] } },
+        });
+        assert.equal(parseRisk(spread(27)).amounts.madCents, 10);
+        assert.throws(() => parseRisk(spread(26)), /reported MAD/);
         continue;
       }
       // Both 100 and 1000 start with 1. They can straddle 250, but no

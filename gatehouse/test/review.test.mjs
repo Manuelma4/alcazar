@@ -548,21 +548,26 @@ describe('FRAUDSCAN report reconciliation', { skip: SKIP_REASON }, () => {
   });
 
   it('reconciles all populated histogram bins with the input amounts', async () => {
-    // Both 125 and 180 start with 1 but straddle the bin boundary.
-    // Moving one count stays plausible until checked against the inputs.
     const transfers = [...batch, { ...batch[0], id: 'PAY-3', amount: '180.00' },
       { ...batch[0], id: 'PAY-4', amount: '230.00' }, { ...batch[1], id: 'PAY-5', amount: '240.00' }];
-    const { job } = await runLying(null, transfers);
-    assert.equal(job.risk.n, 5);
-    await assert.rejects(runLying((risk) => {
-      const counts = risk.amounts.histogram.counts;
-      const first = counts.findIndex((bin) => bin > 0);
-      assert.equal(counts[first], 1);
-      assert.equal(counts[first + 1], 4);
-      counts[first]++;
-      counts[first + 1]--;
-    }, transfers), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
-      mismatch.test(error.message));
+    // Moving 180 into the first bin leaves only two amounts within
+    // 50 of the median (230). With two more payments the MAD is 20,
+    // and replacing 180 with 150 would preserve it and the leading digits.
+    const extended = [...transfers, { ...batch[0], id: 'PAY-6', amount: '210.00' },
+      { ...batch[1], id: 'PAY-7', amount: '250.00' }];
+    for (const [rows, expected] of [[transfers, malformed], [extended, mismatch]]) {
+      const { job } = await runLying(null, rows);
+      assert.equal(job.risk.n, rows.length);
+      await assert.rejects(runLying((risk) => {
+        const counts = risk.amounts.histogram.counts;
+        const first = counts.findIndex((bin) => bin > 0);
+        assert.equal(counts[first], 1);
+        assert.equal(counts[first + 1], rows.length - 1);
+        counts[first]++;
+        counts[first + 1]--;
+      }, rows), (error) => error instanceof HttpError && error.code === 'P-LEGACY' &&
+        expected.test(error.message));
+    }
   });
 
   it('accepts the native histogram at exact edges and both saturation bounds', async () => {

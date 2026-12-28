@@ -414,16 +414,29 @@ export function parseRisk(text) {
     // true MAD. NINT can shift the median and MAD by half a cent each.
     if (madCents > 0) {
       const slack = n % 2 === 0 ? 1 : 0;
+      // Positive MAD implies distinct endpoint ranks. For odd n the
+      // central rank is known too. Count these amounts at their actual
+      // distances before bounding the remaining observations by bin.
+      const remaining = counts.slice();
       let near = 0;
       let far = 0;
-      for (let i = 0; i < counts.length; i += 1) {
-        if (!counts[i]) continue;
+      const reserve = (bin, amount) => {
+        remaining[bin] -= 1;
+        const distance = Math.abs(amount - medianCents);
+        if (distance <= madCents + slack) near += 1;
+        if (distance >= madCents - slack) far += 1;
+      };
+      reserve(first, minCents);
+      reserve(last, maxCents);
+      if (n % 2 === 1) reserve(lower, medianCents);
+      for (let i = 0; i < remaining.length; i += 1) {
+        if (!remaining[i]) continue;
         const low = i === 0 ? minCents : Math.max(minCents, binMin(i));
         const high = i === counts.length - 1 ? maxCents : Math.min(maxCents, binMax(i));
         const nearest = Math.max(0, low - medianCents, medianCents - high);
         const farthest = Math.max(high - medianCents, medianCents - low);
-        if (nearest <= madCents + slack) near += counts[i];
-        if (farthest >= madCents - slack) far += counts[i];
+        if (nearest <= madCents + slack) near += remaining[i];
+        if (farthest >= madCents - slack) far += remaining[i];
       }
       if (near < n / 2 || far < n / 2) throw new RecordError('histogram cannot support the reported MAD');
     }

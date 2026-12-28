@@ -353,6 +353,7 @@ export function parseRisk(text) {
     throw new RecordError('histogram edges must increase');
   }
   const centralPairs = [];
+  let tiedBin = -1;
   const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
   const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
   if (n > 0) {
@@ -402,8 +403,12 @@ export function parseRisk(text) {
     // With integer cents a half-cent median gives deviations of at
     // least 0.5, which NINT rounds up. Zero MAD therefore requires a
     // strict majority at the exact median, all in the same bin.
-    if (madCents === 0 && counts[lower] <= n / 2) {
-      throw new RecordError('histogram cannot support zero MAD');
+    if (madCents === 0) {
+      if (counts[lower] <= n / 2 || (minCents === medianCents && first !== lower) ||
+          (maxCents === medianCents && last !== lower)) {
+        throw new RecordError('histogram cannot support zero MAD');
+      }
+      tiedBin = lower;
     }
     // At least half the absolute deviations lie on each side of the
     // true MAD. NINT can shift the median and MAD by half a cent each.
@@ -600,6 +605,15 @@ export function parseRisk(text) {
       if (n > 1 && seen === n) {
         demand[1 << index(maxCents)]++;
         free--;
+      }
+      if (i === tiedBin) {
+        // Count the odd middle rank and tied endpoints only once.
+        const reserved = Number(minCents === medianCents) + Number(n > 1 && maxCents === medianCents)
+          + Number(n > 1 && n % 2 === 1);
+        const extra = Math.max(0, Math.floor(n / 2) + 1 - reserved);
+        if (extra > free) throw new RecordError('histogram cannot support zero MAD');
+        demand[1 << index(medianCents)] += extra;
+        free -= extra;
       }
       demand[mask] += free;
     }

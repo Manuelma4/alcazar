@@ -396,7 +396,7 @@ describe('legacy output parsers', () => {
     histogram.counts = [2, 1];
     assert.throws(() => parseRisk(JSON.stringify({ ...threeAmounts, amounts })), /median bin/);
     // A report with the same amounts can change verdict basis as the sample grows.
-    for (const [n, verdictBasis] of [[50, 'chi2'], [1000, 'mad'], [1001, 'mad']]) {
+    for (const [n, verdictBasis] of [[51, 'chi2'], [50, 'chi2'], [1000, 'mad'], [1001, 'mad']]) {
       const expected = risk.benford.expected.map((_, i) => Math.log10(1 + 1 / (i + 1)));
       const chi2 = n * (1 / expected[0] - 1);
       const halfChi2 = chi2 / 2;
@@ -413,6 +413,15 @@ describe('legacy output parsers', () => {
         continue;
       }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
+      if (n === 51) {
+        const tiedMinimum = (first) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, maxCents: 1000,
+            histogram: { log10Edges: [-0.1, 0, 1.25], counts: [first, n - first] } },
+        });
+        assert.equal(parseRisk(tiedMinimum(26)).amounts.madCents, 0);
+        assert.throws(() => parseRisk(tiedMinimum(1)), /zero MAD/);
+        continue;
+      }
       // Both 100 and 1000 start with 1. They can straddle 250, but no
       // amount starting with 1 is within ten cents of that median.
       const dispersed = (medianCents, madCents) => JSON.stringify({
@@ -440,6 +449,12 @@ describe('legacy output parsers', () => {
           chi2: 109.632565, mad: 0.150882, pValue: 0,
         });
         shared.amounts.maxCents = 1000;
+        // A zero MAD fixes at least 26 observations at 100 cents.
+        // Only the first bin also admits the one observed leading two.
+        shared.amounts.histogram = { log10Edges: [0, 0.4, 0.99, 1.25], counts: [27, 0, 23] };
+        assert.equal(parseRisk(JSON.stringify(shared)).amounts.madCents, 0);
+        shared.amounts.histogram.counts = [26, 0, 24];
+        assert.throws(() => parseRisk(JSON.stringify(shared)), /Benford counts disagree with histogram bins/);
         shared.amounts.histogram = { log10Edges: [0, 0.35, 0.40, 0.45, 1.25], counts: [48, 1, 0, 1] };
         assert.equal(parseRisk(JSON.stringify(shared)).amounts.maxCents, 1000);
         shared.amounts.histogram.log10Edges[4] = 1.4;

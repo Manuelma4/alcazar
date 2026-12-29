@@ -588,6 +588,17 @@ export function parseRisk(text) {
     if (madCents === 0 ? near <= n / 2 : near < n / 2) {
       throw new RecordError('Benford counts disagree with MAD');
     }
+    // For odd samples the middle deviation is itself observed.
+    // The corresponding amount must satisfy both summaries at once.
+    if (n % 2 === 1 && madCents > 0) {
+      const observed = (amount) => amount >= minCents && amount <= maxCents &&
+        digitCounts[index(amount)] > 0 && counts.some((bin, i) => bin > 0 &&
+          (i === 0 || amount >= binMin(i)) &&
+          (i === counts.length - 1 || amount <= binMax(i)));
+      if (!observed(medianCents - madCents) && !observed(medianCents + madCents)) {
+        throw new RecordError('MAD must be an observed deviation for an odd sample');
+      }
+    }
     // Bins compete for the same observations. Group each bin by the
     // leading digits it can use, allowing for rounded edges on both sides.
     const demand = Array(1 << 9).fill(0);

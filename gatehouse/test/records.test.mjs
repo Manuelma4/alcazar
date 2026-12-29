@@ -428,6 +428,14 @@ describe('legacy output parsers', () => {
         });
         assert.equal(parseRisk(spread(27)).amounts.madCents, 10);
         assert.throws(() => parseRisk(spread(26)), /reported MAD/);
+        // 24 × 100, 191, 195, 24 × 199 and 1000 have MAD 4.
+        // MAD 10 needs 185 (empty bin) or 205 (absent leading digit).
+        const gap = (madCents) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, medianCents: 195, maxCents: 1000, madCents,
+            histogram: { log10Edges: [0, 0.25, 0.28, 1.25], counts: [24, 0, 27] } },
+        });
+        assert.equal(parseRisk(gap(4)).amounts.madCents, 4);
+        assert.throws(() => parseRisk(gap(10)), /observed deviation/);
         continue;
       }
       // Both 100 and 1000 start with 1. They can straddle 250, but no

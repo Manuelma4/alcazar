@@ -354,7 +354,6 @@ export function parseRisk(text) {
   }
   const centralPairs = [];
   let tiedBin = -1;
-  const remaining = counts.slice();
   const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
   const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
   if (n > 0) {
@@ -418,6 +417,7 @@ export function parseRisk(text) {
       // Positive MAD implies distinct endpoint ranks. For odd n the
       // central rank is known too. Count these amounts at their actual
       // distances before bounding the remaining observations by bin.
+      const remaining = counts.slice();
       let near = 0;
       let far = 0;
       const reserve = (bin, amount) => {
@@ -588,20 +588,11 @@ export function parseRisk(text) {
     if (madCents === 0 ? near <= n / 2 : near < n / 2) {
       throw new RecordError('Benford counts disagree with MAD');
     }
-    // For odd samples the middle deviation is itself observed.
-    // The corresponding amount must satisfy both summaries at once.
-    if (n % 2 === 1 && madCents > 0) {
-      // An endpoint can witness its own deviation. Any other amount
-      // needs a bin slot and a leading digit left after the known ranks.
-      const observed = (amount) => amount === minCents || amount === maxCents ||
-        (amount > minCents && amount < maxCents && digitCounts[index(amount)] > required[index(amount)] &&
-          remaining.some((bin, i) => bin > 0 &&
-            (i === 0 || amount >= binMin(i)) &&
-            (i === counts.length - 1 || amount <= binMax(i))));
-      if (!observed(medianCents - madCents) && !observed(medianCents + madCents)) {
-        throw new RecordError('MAD must be an observed deviation for an odd sample');
-      }
-    }
+    // An odd sample needs one observed middle deviation. An endpoint
+    // can supply it directly. Otherwise try each possible amount in a free slot.
+    const needsWitness = n % 2 === 1 && madCents > 0 &&
+      medianCents - madCents !== minCents && medianCents + madCents !== maxCents;
+    const witnesses = [];
     // Bins compete for the same observations. Group each bin by the
     // leading digits it can use, allowing for rounded edges on both sides.
     const demand = Array(1 << 9).fill(0);
@@ -642,6 +633,11 @@ export function parseRisk(text) {
         demand[1 << index(medianCents)] += extra;
         free -= extra;
       }
+      if (needsWitness && free > 0) {
+        for (const amount of [medianCents - madCents, medianCents + madCents]) {
+          if (amount >= low && amount <= high) witnesses.push({ mask, digit: 1 << index(amount) });
+        }
+      }
       demand[mask] += free;
     }
     // Hall's condition over the 512 digit subsets. For each subset, sum
@@ -651,9 +647,17 @@ export function parseRisk(text) {
         if (mask & bit) demand[mask] += demand[mask ^ bit];
       }
     }
-    if (demand.some((needed, mask) => needed > 0 && needed > digitCounts.reduce(
-      (sum, seen, i) => sum + ((mask & (1 << i)) ? seen : 0), 0))) {
-      throw new RecordError('Benford counts disagree with histogram bins');
+    const full = [];
+    for (const [mask, needed] of demand.entries()) {
+      const capacity = digitCounts.reduce((sum, seen, i) => sum + ((mask & (1 << i)) ? seen : 0), 0);
+      if (needed > capacity) throw new RecordError('Benford counts disagree with histogram bins');
+      if (needsWitness && needed === capacity) full.push(mask);
+    }
+    // Fixing a slot to one digit adds demand to every subset containing
+    // that digit unless the slot was already counted there.
+    if (needsWitness && !witnesses.some(({ mask, digit }) =>
+      full.every((subset) => !(subset & digit) || (subset & mask) === mask))) {
+      throw new RecordError('MAD must be an observed deviation for an odd sample');
     }
   }
   // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.

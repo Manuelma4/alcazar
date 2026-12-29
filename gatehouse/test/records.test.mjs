@@ -455,6 +455,20 @@ describe('legacy output parsers', () => {
         assert.equal(parseRisk(JSON.stringify(singleTwo)).amounts.madCents, 4);
         singleTwo.amounts.madCents = 10; // 210 already consumes the only leading two.
         assert.throws(() => parseRisk(JSON.stringify(singleTwo)), /observed deviation/);
+        // 23 × 100, 2 × 191, 195, 23 × 199, 220 and 1000 have MAD 4.
+        // The 209–251 bin needs the only leading two. Using it for 205
+        // would leave that bin empty, and 185 is in an empty bin.
+        const competing = structuredClone(singleTwo);
+        Object.assign(competing.amounts, {
+          maxCents: 1000, madCents: 4,
+          histogram: { log10Edges: [0, 0.25, 0.28, 0.32, 0.4, 1.25], counts: [23, 0, 26, 1, 1] },
+        });
+        assert.equal(parseRisk(JSON.stringify(competing)).amounts.madCents, 4);
+        competing.amounts.madCents = 10;
+        assert.throws(() => parseRisk(JSON.stringify(competing)), /observed deviation/);
+        // 24 × 100, 191, 195, 23 × 199, 205 and 1000 have MAD 10.
+        competing.amounts.histogram.counts = [24, 0, 26, 0, 1];
+        assert.equal(parseRisk(JSON.stringify(competing)).amounts.madCents, 10);
         continue;
       }
       // Both 100 and 1000 start with 1. They can straddle 250, but no

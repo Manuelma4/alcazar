@@ -436,6 +436,25 @@ describe('legacy output parsers', () => {
         });
         assert.equal(parseRisk(gap(4)).amounts.madCents, 4);
         assert.throws(() => parseRisk(gap(10)), /observed deviation/);
+        // 180, 24 × 191, 195, 24 × 199 and 1000 have MAD 4.
+        // Only the minimum can occupy the first bin, ruling out 185.
+        const reserved = (madCents) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, minCents: 180, medianCents: 195, maxCents: 1000, madCents,
+            histogram: { log10Edges: [0, 0.28, 1.25], counts: [1, 50] } },
+        });
+        assert.equal(parseRisk(reserved(4)).amounts.madCents, 4);
+        assert.throws(() => parseRisk(reserved(10)), /observed deviation/);
+        // The minimum itself can supply the middle deviation.
+        assert.equal(parseRisk(reserved(15)).amounts.madCents, 15);
+        const singleTwo = JSON.parse(gap(4));
+        singleTwo.amounts.maxCents = 210;
+        Object.assign(singleTwo.benford, {
+          counts: [50, 1, ...Array(7).fill(0)], observed: [50 / n, 1 / n, ...Array(7).fill(0)],
+          chi2: 111.950963, mad: 0.150969, pValue: 0,
+        });
+        assert.equal(parseRisk(JSON.stringify(singleTwo)).amounts.madCents, 4);
+        singleTwo.amounts.madCents = 10; // 210 already consumes the only leading two.
+        assert.throws(() => parseRisk(JSON.stringify(singleTwo)), /observed deviation/);
         continue;
       }
       // Both 100 and 1000 start with 1. They can straddle 250, but no

@@ -354,6 +354,7 @@ export function parseRisk(text) {
   }
   const centralPairs = [];
   let tiedBin = -1;
+  const remaining = counts.slice();
   const binMin = (i) => Math.ceil(100 * 10 ** (edges[i] - 1e-12));
   const binMax = (i) => Math.floor(100 * 10 ** (edges[i + 1] + 1e-12));
   if (n > 0) {
@@ -417,7 +418,6 @@ export function parseRisk(text) {
       // Positive MAD implies distinct endpoint ranks. For odd n the
       // central rank is known too. Count these amounts at their actual
       // distances before bounding the remaining observations by bin.
-      const remaining = counts.slice();
       let near = 0;
       let far = 0;
       const reserve = (bin, amount) => {
@@ -591,10 +591,13 @@ export function parseRisk(text) {
     // For odd samples the middle deviation is itself observed.
     // The corresponding amount must satisfy both summaries at once.
     if (n % 2 === 1 && madCents > 0) {
-      const observed = (amount) => amount >= minCents && amount <= maxCents &&
-        digitCounts[index(amount)] > 0 && counts.some((bin, i) => bin > 0 &&
-          (i === 0 || amount >= binMin(i)) &&
-          (i === counts.length - 1 || amount <= binMax(i)));
+      // An endpoint can witness its own deviation. Any other amount
+      // needs a bin slot and a leading digit left after the known ranks.
+      const observed = (amount) => amount === minCents || amount === maxCents ||
+        (amount > minCents && amount < maxCents && digitCounts[index(amount)] > required[index(amount)] &&
+          remaining.some((bin, i) => bin > 0 &&
+            (i === 0 || amount >= binMin(i)) &&
+            (i === counts.length - 1 || amount <= binMax(i))));
       if (!observed(medianCents - madCents) && !observed(medianCents + madCents)) {
         throw new RecordError('MAD must be an observed deviation for an odd sample');
       }

@@ -424,6 +424,15 @@ describe('legacy output parsers', () => {
         // 25 × 100, 25 × 150 and 1000 can reach MAD 50.
         assert.equal(parseRisk(limitedSpread(50, 25)).amounts.madCents, 50);
         assert.throws(() => parseRisk(limitedSpread(50, 1)), /MAD/);
+        // A leading one puts the entire upper bin at 1000 cents.
+        // Only the middle bin can then supply amounts within 185–205.
+        const nearMedian = (middle) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, medianCents: 195, maxCents: 1000, madCents: 10,
+            histogram: { log10Edges: [0, 0.25, 0.3, 1.25], counts: [1, middle, 50 - middle] } },
+        });
+        // 100, 24 × 185, 2 × 195 and 24 × 1000 have MAD 10.
+        assert.equal(parseRisk(nearMedian(26)).amounts.madCents, 10);
+        assert.throws(() => parseRisk(nearMedian(25)), /MAD/);
         const tiedMinimum = (first) => JSON.stringify({
           ...concentrated, amounts: { ...risk.amounts, maxCents: 1000,
             histogram: { log10Edges: [-0.1, 0, 1.25], counts: [first, n - first] } },

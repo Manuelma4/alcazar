@@ -597,7 +597,9 @@ export function parseRisk(text) {
     // reserved below, and the middle observation has distance zero.
     const checkSpread = n % 2 === 1 && madCents > 0;
     const farEndpoints = Number(medianCents - minCents >= madCents) + Number(maxCents - medianCents >= madCents);
+    const nearFixed = 1 + Number(medianCents - minCents <= madCents) + Number(maxCents - medianCents <= madCents);
     const farDemand = Array(1 << 9).fill(0);
+    const nearDemand = Array(1 << 9).fill(0);
     // Bins compete for the same observations. Group each bin by the
     // leading digits it can use, allowing for rounded edges on both sides.
     const demand = Array(1 << 9).fill(0);
@@ -641,12 +643,17 @@ export function parseRisk(text) {
       if (checkSpread && free > 0) {
         const left = Math.min(high, medianCents - madCents);
         const right = Math.max(low, medianCents + madCents);
+        const nearLow = Math.max(low, medianCents - madCents);
+        const nearHigh = Math.min(high, medianCents + madCents);
+        let nearMask = 0;
         let farMask = 0;
         for (let d = 0; d < 9; d += 1) {
+          if (nearLow <= nearHigh && possible(d + 1, nearLow, nearHigh)) nearMask |= 1 << d;
           if ((low <= left && possible(d + 1, low, left)) ||
               (right <= high && possible(d + 1, right, high))) farMask |= 1 << d;
         }
         farDemand[farMask] += free;
+        nearDemand[nearMask] += free;
       }
       if (needsWitness && free > 0) {
         for (const amount of [medianCents - madCents, medianCents + madCents]) {
@@ -661,22 +668,28 @@ export function parseRisk(text) {
       for (let mask = bit; mask < demand.length; mask += 1) {
         if (mask & bit) {
           demand[mask] += demand[mask ^ bit];
-          if (checkSpread) farDemand[mask] += farDemand[mask ^ bit];
+          if (checkSpread) {
+            farDemand[mask] += farDemand[mask ^ bit];
+            nearDemand[mask] += nearDemand[mask ^ bit];
+          }
         }
       }
     }
     const full = [];
     let farSlots = n;
+    let nearSlots = n;
     for (const [mask, needed] of demand.entries()) {
       const capacity = digitCounts.reduce((sum, seen, i) => sum + ((mask & (1 << i)) ? seen : 0), 0);
       if (needed > capacity) throw new RecordError('Benford counts disagree with histogram bins');
       if (needsWitness && needed === capacity) full.push(mask);
       if (checkSpread) {
         // Slots confined to this subset share its remaining digits.
-        // Optimistically count every other free slot as far from the median.
+        // Count every other free slot toward each bound independently.
+        // An observation exactly at the MAD qualifies for both.
         const fixed = required.reduce((sum, used, i) => sum + ((mask & (1 << i)) ? used : 0), 0);
-        const outside = farDemand[farDemand.length - 1] - farDemand[mask];
-        farSlots = Math.min(farSlots, farEndpoints + outside + capacity - fixed);
+        const free = farDemand[farDemand.length - 1];
+        farSlots = Math.min(farSlots, farEndpoints + free - farDemand[mask] + capacity - fixed);
+        nearSlots = Math.min(nearSlots, nearFixed + free - nearDemand[mask] + capacity - fixed);
       }
     }
     // Fixing a slot to one digit adds demand to every subset containing
@@ -685,7 +698,7 @@ export function parseRisk(text) {
       full.every((subset) => !(subset & digit) || (subset & mask) === mask))) {
       throw new RecordError('MAD must be an observed deviation for an odd sample');
     }
-    if (checkSpread && farSlots < n / 2) {
+    if (checkSpread && Math.min(farSlots, nearSlots) < n / 2) {
       throw new RecordError('histogram and leading digits cannot support the reported MAD');
     }
   }

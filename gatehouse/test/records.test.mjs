@@ -414,6 +414,16 @@ describe('legacy output parsers', () => {
       }
       assert.equal(parseRisk(JSON.stringify(concentrated)).benford.verdict, 'nonconforming');
       if (n === 51) {
+        // A leading one restricts the middle bin to 121–199 cents.
+        // 100, 24 × 125, 150, 24 × 199 and 1000 give MAD 49.
+        const limitedSpread = (madCents, first) => JSON.stringify({
+          ...concentrated, amounts: { ...risk.amounts, medianCents: 150, maxCents: 1000, madCents,
+            histogram: { log10Edges: [0, 0.08, 0.7, 1.25], counts: [first, 50 - first, 1] } },
+        });
+        assert.equal(parseRisk(limitedSpread(49, 1)).amounts.madCents, 49);
+        // 25 × 100, 25 × 150 and 1000 can reach MAD 50.
+        assert.equal(parseRisk(limitedSpread(50, 25)).amounts.madCents, 50);
+        assert.throws(() => parseRisk(limitedSpread(50, 1)), /MAD/);
         const tiedMinimum = (first) => JSON.stringify({
           ...concentrated, amounts: { ...risk.amounts, maxCents: 1000,
             histogram: { log10Edges: [-0.1, 0, 1.25], counts: [first, n - first] } },

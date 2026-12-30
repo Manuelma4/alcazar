@@ -593,6 +593,12 @@ export function parseRisk(text) {
     const needsWitness = n % 2 === 1 && madCents > 0 &&
       medianCents - madCents !== minCents && medianCents + madCents !== maxCents;
     const witnesses = [];
+    // For odd samples the median is exact. The two endpoints are
+    // reserved below, and the middle observation has distance zero.
+    const checkSpread = n % 2 === 1 && madCents > 0;
+    let farSlots = Number(medianCents - minCents >= madCents) + Number(maxCents - medianCents >= madCents);
+    const available = (low, high) => low <= high &&
+      digitCounts.some((count, i) => count > required[i] && possible(i + 1, low, high));
     // Bins compete for the same observations. Group each bin by the
     // leading digits it can use, allowing for rounded edges on both sides.
     const demand = Array(1 << 9).fill(0);
@@ -633,6 +639,12 @@ export function parseRisk(text) {
         demand[1 << index(medianCents)] += extra;
         free -= extra;
       }
+      // A wide bin only contributes if an unreserved leading digit
+      // can actually occur far enough from the median in that bin.
+      if (checkSpread && free > 0 && (available(low, Math.min(high, medianCents - madCents)) ||
+          available(Math.max(low, medianCents + madCents), high))) {
+        farSlots += free;
+      }
       if (needsWitness && free > 0) {
         for (const amount of [medianCents - madCents, medianCents + madCents]) {
           if (amount >= low && amount <= high) witnesses.push({ mask, digit: 1 << index(amount) });
@@ -658,6 +670,9 @@ export function parseRisk(text) {
     if (needsWitness && !witnesses.some(({ mask, digit }) =>
       full.every((subset) => !(subset & digit) || (subset & mask) === mask))) {
       throw new RecordError('MAD must be an observed deviation for an odd sample');
+    }
+    if (checkSpread && farSlots < n / 2) {
+      throw new RecordError('histogram and leading digits cannot support the reported MAD');
     }
   }
   // FRAUDSCAN rounds ordinary JSON numbers to six decimal places.

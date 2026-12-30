@@ -463,6 +463,22 @@ describe('legacy output parsers', () => {
           chi2: 111.950963, mad: 0.150969, pValue: 0,
         });
         assert.equal(parseRisk(JSON.stringify(singleTwo)).amounts.madCents, 4);
+        // A single leading two can supply just one additional far amount,
+        // even if two bins can each contain amounts starting with two.
+        for (const split of [false, true]) {
+          const spread = JSON.parse(limitedSpread(50, 24));
+          spread.benford = singleTwo.benford;
+          if (split) spread.amounts.histogram = {
+            log10Edges: [0, 0.08, 0.32, 0.4, 1.25], counts: [24, 25, 1, 1],
+          };
+          // 24 × 100, 25 × 150, 200 (220 when split) and 1000.
+          assert.equal(parseRisk(JSON.stringify(spread)).amounts.madCents, 50);
+          spread.amounts.histogram.counts[0]--;
+          spread.amounts.histogram.counts[1]++;
+          assert.throws(() => parseRisk(JSON.stringify(spread)), /MAD/);
+          spread.amounts.madCents = 49;
+          assert.equal(parseRisk(JSON.stringify(spread)).amounts.madCents, 49);
+        }
         singleTwo.amounts.madCents = 10; // 210 already consumes the only leading two.
         assert.throws(() => parseRisk(JSON.stringify(singleTwo)), /observed deviation/);
         // 23 × 100, 2 × 191, 195, 23 × 199, 220 and 1000 have MAD 4.

@@ -238,6 +238,12 @@ describe('legacy output parsers', () => {
       assert.throws(() => parseRisk(withEntropy(value)), /ENTROPY signal disagrees with memo entropy/);
       assert.equal(parseRisk(withEntropySignal(value)).flagged, 1);
     }
+    // Distinct 39-byte and 40-byte tokens bracket an impossible interval.
+    assert.equal(parseRisk(withEntropySignal(5.285402)).flagged, 1);
+    assert.equal(parseRisk(withEntropySignal(5.271928)).flagged, 1); // One pair among 40 bytes.
+    for (const value of [5.285403, 5.3, 5.321927]) {
+      assert.throws(() => parseRisk(withEntropySignal(value)), /bad memo entropy/);
+    }
     const withZScore = (z, signalled) => JSON.stringify({
       ...risk, flagged: Number(signalled),
       transactions: [{ ...risk.transactions[0], score: signalled ? 35 : 0, z, signals: signalled ? ['ZSCORE'] : [] }],

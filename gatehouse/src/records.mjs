@@ -499,6 +499,12 @@ export function parseRisk(text) {
         (entropy < MIN_POSITIVE_ENTROPY - 0.0000005 || entropy > Math.log2(40) + 0.0000005)) {
       throw new RecordError('bad memo entropy');
     }
+    // Shorter tokens reach at most log2(39). Repeating even one byte
+    // in 40 costs at least 2/40 bits, leaving only the all-distinct maximum.
+    if (entropy !== null && entropy > Math.log2(39) + 0.0000005 &&
+        entropy < Math.log2(40) - 0.0000005) {
+      throw new RecordError('bad memo entropy');
+    }
     const hasEntropySignal = t.signals.includes('ENTROPY');
     // Only infer a missing signal when both conditions survive six-place rounding.
     const minEntropy = entropy === null ? -Infinity : entropy - 0.0000005;

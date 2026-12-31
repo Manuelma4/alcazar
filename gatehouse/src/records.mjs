@@ -549,6 +549,14 @@ export function parseRisk(text) {
   if (velocityFlags > 0 && velocityFlags < velocityCount) {
     throw new RecordError('too few signals for a velocity window');
   }
+  const structuring = structuringBands(risk.thresholds?.structuring);
+  const structured = flaggedTransactions.filter((txn) => txn.signals.includes('STRUCTURING')).length;
+  // FRAUDSCAN marks at least two transfers from one sender. A report
+  // without sender details must still allow a band to overlap the amounts.
+  if (structured === 1 || (structured > 0 && !structuring.some(
+    ({ lowCents, highCents }) => lowCents <= maxCents && minCents < highCents))) {
+    throw new RecordError('impossible structuring signals');
+  }
   const benfordN = count(b.n, 'benford n');
   const digitCounts = nums(b.counts, 9, 'benford counts', count);
   if (benfordN !== n) throw new RecordError('Benford sample size does not match the transaction count');
@@ -787,7 +795,7 @@ export function parseRisk(text) {
       velocityWindowS: positive('velocityWindowS', count),
       entropyBits,
       entropyMinLength,
-      structuring: structuringBands(risk.thresholds?.structuring),
+      structuring,
     },
     transactions,
     flagged,

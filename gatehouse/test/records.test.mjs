@@ -623,8 +623,21 @@ describe('legacy output parsers', () => {
     for (const score of [-1, 0.5, 101]) {
       assert.throws(() => parseRisk(withScore(score)), /bad risk score/);
     }
+    const velocityReport = (transaction, hits) => {
+      const report = JSON.parse(fourAmounts(125, 13));
+      report.thresholds.velocityCount = 4;
+      report.flagged = hits;
+      report.transactions = report.transactions.map((row, i) => i < hits ? { ...transaction, id: row.id } : row);
+      return JSON.stringify(report);
+    };
+    const fast = { ...risk.transactions[0], score: 20, signals: ['VELOCITY'] };
+    assert.equal(parseRisk(velocityReport(fast, 0)).flagged, 0);
+    for (const hits of [1, 2, 3]) {
+      assert.throws(() => parseRisk(velocityReport(fast, hits)), /velocity window/);
+    }
+    assert.equal(parseRisk(velocityReport(fast, 4)).flagged, 4);
     const maximum = { ...risk.transactions[0], score: 100, z: 6.5, entropy: 4, signals: ['ZSCORE', 'STRUCTURING', 'VELOCITY', 'ENTROPY'] };
-    assert.equal(parseRisk(JSON.stringify({ ...risk, transactions: [maximum], flagged: 1 })).transactions[0].score, 100);
+    assert.equal(parseRisk(velocityReport(maximum, 4)).transactions[0].score, 100);
     const withoutScore = { ...risk.transactions[0], z: 3.75, signals: ['ZSCORE'] };
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [withoutScore], flagged: 1 })), /risk score disagrees with signals/);
     const withoutSignals = { ...risk.transactions[0], score: 20 };
@@ -646,7 +659,7 @@ describe('legacy output parsers', () => {
         /risk score disagrees with signals/);
     }
     const combined = { ...flagged, signals: ['ZSCORE', 'VELOCITY'], score: 80, z: -50 };
-    assert.equal(parseRisk(JSON.stringify({ ...risk, transactions: [combined], flagged: 1 })).transactions[0].score, 80);
+    assert.equal(parseRisk(velocityReport(combined, 4)).transactions[0].score, 80);
     const repeatedSignal = { ...flagged, signals: ['ZSCORE', 'ZSCORE'] };
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [repeatedSignal], flagged: 1 })), /repeated risk signal/);
     assert.throws(() => parseRisk(JSON.stringify({ ...risk, transactions: [] })), /transaction count does not match/);

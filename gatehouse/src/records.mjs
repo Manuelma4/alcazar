@@ -543,6 +543,12 @@ export function parseRisk(text) {
   if (flagged > n) throw new RecordError('flagged count exceeds transaction count');
   const flaggedTransactions = transactions.filter((txn) => txn.signals.length > 0);
   if (flaggedTransactions.length !== flagged) throw new RecordError('flagged count does not match reported signals');
+  // FRAUDSCAN flags every transfer in a qualifying sender window.
+  const velocityCount = positive('velocityCount', count);
+  const velocityFlags = flaggedTransactions.filter((txn) => txn.signals.includes('VELOCITY')).length;
+  if (velocityFlags > 0 && velocityFlags < velocityCount) {
+    throw new RecordError('too few signals for a velocity window');
+  }
   const benfordN = count(b.n, 'benford n');
   const digitCounts = nums(b.counts, 9, 'benford counts', count);
   if (benfordN !== n) throw new RecordError('Benford sample size does not match the transaction count');
@@ -777,7 +783,7 @@ export function parseRisk(text) {
     thresholds: {
       z: zThreshold,
       zScaleFloor: positive('zScaleFloor', num),
-      velocityCount: positive('velocityCount', count),
+      velocityCount,
       velocityWindowS: positive('velocityWindowS', count),
       entropyBits,
       entropyMinLength,

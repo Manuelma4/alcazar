@@ -561,6 +561,15 @@ export function parseRisk(text) {
       + (n % 2) * Number(eligible(medianCents))
       + innerHalf * (Number(eligible(minCents, medianCents)) + Number(eligible(medianCents, maxCents)));
     if (structured === 1 || structured > capacity) throw new RecordError('impossible structuring signals');
+    // A wide rank interval may span several empty bins. Count the rows
+    // of each occupied bin at most once, allowing for rounded log edges.
+    const binCapacity = counts.reduce((total, rows, i) => {
+      if (!rows) return total;
+      const low = i === 0 ? minCents : Math.max(minCents, binMin(i));
+      const high = i === counts.length - 1 ? maxCents : Math.min(maxCents, binMax(i));
+      return eligible(low, high) ? total + rows : total;
+    }, 0);
+    if (structured > binCapacity) throw new RecordError('structuring signals exceed histogram capacity');
   }
   const benfordN = count(b.n, 'benford n');
   const digitCounts = nums(b.counts, 9, 'benford counts', count);

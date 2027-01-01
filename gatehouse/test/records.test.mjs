@@ -580,6 +580,21 @@ describe('legacy output parsers', () => {
       });
       assert.equal(parseRisk(ties(split + 1)).amounts.madCents, 0);
       assert.throws(() => parseRisk(ties(split)), /zero MAD/);
+      // Only the first bin intersects [99, 110). Two currencies with
+      // identical bands cannot turn one observation into two signals.
+      const bandHits = (first) => {
+        const report = JSON.parse(ties(split + 1));
+        report.amounts.histogram.counts = [first, split + 1, n - first - split - 1];
+        report.thresholds.structuring = ['EUR', 'USD'].map((currency) =>
+          ({ currency, lowCents: 99, highCents: 110 }));
+        report.flagged = 2;
+        for (const row of report.transactions.slice(0, 2)) {
+          Object.assign(row, { score: 30, signals: ['STRUCTURING'] });
+        }
+        return JSON.stringify(report);
+      };
+      assert.equal(parseRisk(bandHits(2)).flagged, 2);
+      assert.throws(() => parseRisk(bandHits(1)), /structuring signals/);
       // The middle bin covers 113 through 141 cents. With a median
       // of 125, only the outer bins can supply a deviation of 20.
       const spread = (outer, madCents) => JSON.stringify({

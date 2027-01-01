@@ -551,11 +551,16 @@ export function parseRisk(text) {
   }
   const structuring = structuringBands(risk.thresholds?.structuring);
   const structured = flaggedTransactions.filter((txn) => txn.signals.includes('STRUCTURING')).length;
-  // FRAUDSCAN marks at least two transfers from one sender. A report
-  // without sender details must still allow a band to overlap the amounts.
-  if (structured === 1 || (structured > 0 && !structuring.some(
-    ({ lowCents, highCents }) => lowCents <= maxCents && minCents < highCents))) {
-    throw new RecordError('impossible structuring signals');
+  if (structured > 0) {
+    // Sender and currency are unavailable here. Count each rank once if
+    // any band could cover it, reserving both endpoints and the odd median.
+    const eligible = (low, high = low) => structuring.some(
+      ({ lowCents, highCents }) => lowCents <= high && low < highCents);
+    const innerHalf = Math.floor(n / 2) - 1;
+    const capacity = Number(eligible(minCents)) + Number(eligible(maxCents))
+      + (n % 2) * Number(eligible(medianCents))
+      + innerHalf * (Number(eligible(minCents, medianCents)) + Number(eligible(medianCents, maxCents)));
+    if (structured === 1 || structured > capacity) throw new RecordError('impossible structuring signals');
   }
   const benfordN = count(b.n, 'benford n');
   const digitCounts = nums(b.counts, 9, 'benford counts', count);

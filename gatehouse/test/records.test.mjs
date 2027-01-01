@@ -645,6 +645,17 @@ describe('legacy output parsers', () => {
     for (const limit of [100, 120]) {
       assert.throws(() => parseRisk(signalReport(structured, 2, limit)), /structuring signals/);
     }
+    // With amounts 100, 100, 150, 150 only the lower half can fall in
+    // [99, 110). Neither endpoint is in the middle band [117, 130).
+    const rangedSignals = (hits, high) => {
+      const report = JSON.parse(signalReport(structured, hits, high));
+      report.amounts = JSON.parse(fourAmounts(125, 25)).amounts;
+      return JSON.stringify(report);
+    };
+    assert.equal(parseRisk(rangedSignals(2, 110)).flagged, 2);
+    assert.throws(() => parseRisk(rangedSignals(3, 110)), /structuring signals/);
+    assert.throws(() => parseRisk(rangedSignals(3, 160)), /structuring signals/);
+    assert.throws(() => parseRisk(rangedSignals(3, 130)), /structuring signals/);
     const maximum = { ...risk.transactions[0], score: 100, z: 6.5, entropy: 4, signals: ['ZSCORE', 'STRUCTURING', 'VELOCITY', 'ENTROPY'] };
     assert.equal(parseRisk(signalReport(maximum, 4)).transactions[0].score, 100);
     const withoutScore = { ...risk.transactions[0], z: 3.75, signals: ['ZSCORE'] };

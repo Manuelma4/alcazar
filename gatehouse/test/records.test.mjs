@@ -647,12 +647,17 @@ describe('legacy output parsers', () => {
     }
     // With amounts 100, 100, 150, 150 only the lower half can fall in
     // [99, 110). Neither endpoint is in the middle band [117, 130).
-    const rangedSignals = (hits, high) => {
+    const rangedSignals = (hits, high, mad = 25) => {
       const report = JSON.parse(signalReport(structured, hits, high));
-      report.amounts = JSON.parse(fourAmounts(125, 25)).amounts;
+      report.amounts = JSON.parse(fourAmounts(125, mad)).amounts;
       return JSON.stringify(report);
     };
     assert.equal(parseRisk(rangedSignals(2, 110)).flagged, 2);
+    assert.equal(parseRisk(rangedSignals(2, 160)).flagged, 2);
+    // MAD 13 permits [100, 125, 125, 150]. MAD 25 forces both
+    // middle amounts outside the band, despite the same median.
+    assert.equal(parseRisk(rangedSignals(2, 130, 13)).flagged, 2);
+    assert.throws(() => parseRisk(rangedSignals(2, 130)), /structuring signals/);
     assert.throws(() => parseRisk(rangedSignals(3, 110)), /structuring signals/);
     assert.throws(() => parseRisk(rangedSignals(3, 160)), /structuring signals/);
     assert.throws(() => parseRisk(rangedSignals(3, 130)), /structuring signals/);

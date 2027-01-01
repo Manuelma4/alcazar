@@ -598,12 +598,19 @@ export function parseRisk(text) {
     }
     // For four transfers, the same central pair must explain the
     // histogram, the rounded median and MAD, and the leading digits.
-    if (n === 4 && !centralPairs.some(([left, right]) => {
-      const digits = Array(9).fill(0);
-      for (const cents of [minCents, left, right, maxCents]) digits[index(cents)]++;
-      return digits.every((value, i) => value === digitCounts[i]);
-    })) {
-      throw new RecordError('Benford counts disagree with the central amounts');
+    if (n === 4) {
+      const candidates = centralPairs.map(([left, right]) => [minCents, left, right, maxCents])
+        .filter((amounts) => {
+          const digits = Array(9).fill(0);
+          for (const cents of amounts) digits[index(cents)]++;
+          return digits.every((value, i) => value === digitCounts[i]);
+        });
+      if (!candidates.length) throw new RecordError('Benford counts disagree with the central amounts');
+      // The same four amounts must also accommodate every structuring flag.
+      const inBand = (cents) => structuring.some(({ lowCents, highCents }) => lowCents <= cents && cents < highCents);
+      if (structured && !candidates.some((amounts) => amounts.filter(inBand).length >= structured)) {
+        throw new RecordError('impossible structuring signals for the central amounts');
+      }
     }
     // At least half the deviations fit within the MAD. If the true
     // median is a half-cent, those deviations are also half-cents,

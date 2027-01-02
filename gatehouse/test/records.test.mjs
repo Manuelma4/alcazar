@@ -539,6 +539,19 @@ describe('legacy output parsers', () => {
           chi2: 109.632565, mad: 0.150882, pValue: 0,
         });
         shared.amounts.maxCents = 1000;
+        // [225, 250) can only contain amounts starting with 2.
+        // Overlapping bands cannot both claim the single such observation.
+        const flags = structuredClone(shared);
+        flags.thresholds.structuring = ['EUR', 'GBP'].map((currency) =>
+          ({ currency, lowCents: 225, highCents: 250 }));
+        flags.flagged = 2;
+        for (const row of flags.transactions.slice(0, 2)) {
+          Object.assign(row, { score: 30, signals: ['STRUCTURING'] });
+        }
+        flags.amounts.histogram = { log10Edges: [0, 1.25], counts: [50] };
+        assert.throws(() => parseRisk(JSON.stringify(flags)), /structuring signals/);
+        flags.thresholds.structuring.push({ currency: 'USD', lowCents: 99, highCents: 110 });
+        assert.equal(parseRisk(JSON.stringify(flags)).flagged, 2);
         // A zero MAD fixes at least 26 observations at 100 cents.
         // Only the first bin also admits the one observed leading two.
         shared.amounts.histogram = { log10Edges: [0, 0.4, 0.99, 1.25], counts: [27, 0, 23] };

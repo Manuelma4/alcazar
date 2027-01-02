@@ -605,6 +605,19 @@ export function parseRisk(text) {
         capacity(minCents, medianCents) < n / 2 || capacity(medianCents, maxCents) < n / 2) {
       throw new RecordError('Benford counts disagree with observed amounts');
     }
+    if (structured) {
+      // A wide bin can include an eligible amount even if its leading
+      // digit never occurs. Count each digit once across all currencies.
+      const eligibleCount = digitCounts.reduce((sum, seen, i) => {
+        const eligible = structuring.some(({ lowCents, highCents }) => {
+          const low = Math.max(minCents, lowCents);
+          const high = Math.min(maxCents, highCents - 1);
+          return low <= high && possible(i + 1, low, high);
+        });
+        return eligible ? sum + seen : sum;
+      }, 0);
+      if (structured > eligibleCount) throw new RecordError('structuring signals exceed Benford counts');
+    }
     // For four transfers, the same central pair must explain the
     // histogram, the rounded median and MAD, and the leading digits.
     if (n === 4) {

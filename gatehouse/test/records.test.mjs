@@ -608,6 +608,23 @@ describe('legacy output parsers', () => {
       };
       assert.equal(parseRisk(bandHits(2)).flagged, 2);
       assert.throws(() => parseRisk(bandHits(1)), /structuring signals/);
+      // Both tails together can hold at most 24 of 50 observations
+      // when the other 26 must equal the median of 125 cents.
+      const tails = (hits) => {
+        const report = JSON.parse(ties(split + 1));
+        report.amounts.histogram = { log10Edges: [0, 0.25], counts: [n] };
+        report.thresholds.structuring = [
+          { currency: 'EUR', lowCents: 99, highCents: 110 },
+          { currency: 'USD', lowCents: 135, highCents: 151 },
+        ];
+        report.flagged = hits;
+        for (const row of report.transactions.slice(0, hits)) {
+          Object.assign(row, { score: 30, signals: ['STRUCTURING'] });
+        }
+        return JSON.stringify(report);
+      };
+      assert.equal(parseRisk(tails(split - 1)).flagged, split - 1);
+      assert.throws(() => parseRisk(tails(split)), /structuring signals/);
       // The middle bin covers 113 through 141 cents. With a median
       // of 125, only the outer bins can supply a deviation of 20.
       const spread = (outer, madCents) => JSON.stringify({

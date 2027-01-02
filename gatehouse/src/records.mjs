@@ -561,6 +561,14 @@ export function parseRisk(text) {
       + (n % 2) * Number(eligible(medianCents))
       + innerHalf * (Number(eligible(minCents, medianCents)) + Number(eligible(medianCents, maxCents)));
     if (structured === 1 || structured > capacity) throw new RecordError('impossible structuring signals');
+    if (madCents === 0 && !eligible(medianCents)) {
+      // A strict majority must be at the median. Reserve any other
+      // ineligible endpoints outside that majority as well.
+      const unavailable = Math.floor(n / 2) + 1
+        + Number(minCents !== medianCents && !eligible(minCents))
+        + Number(maxCents !== medianCents && !eligible(maxCents));
+      if (structured > n - unavailable) throw new RecordError('structuring signals disagree with zero MAD');
+    }
     // A wide rank interval may span several empty bins. Count the rows
     // of each occupied bin at most once, allowing for rounded log edges.
     const binCapacity = counts.reduce((total, rows, i) => {
